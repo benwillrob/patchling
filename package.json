@@ -1,0 +1,8 @@
+{
+  "name": "patchling",
+  "version": "0.1.0",
+  "description": "Fixes GitHub issues in the background with a small on-device model",
+  "type": "module",
+  "private": true,
+  "scripts": { "test": "node --test test/*.test.js", "app": "sh mac/build.sh" }
+}
