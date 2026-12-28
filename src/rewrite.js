@@ -18,7 +18,15 @@ export function pieceAt(repo, file, line, wide = false) {
   let a = at, b = at; const lo = own ? own.start : 1, hi = own ? own.end : lines.length;
   while (a > lo && at - a < 14 && lines[a - 2].trim()) a--;
   while (b < hi && b - at < 14 && lines[b].trim()) b++;
-  return { file, name: '', start: a, end: b, code: lines.slice(a - 1, b).join('\n') };
+  // The model sees the long function around these lines too, and often sends all of it back. `whole` is where that goes.
+  const whole = own && { file, name: own.name, start: own.def, end: own.end, code: lines.slice(own.def - 1, own.end).join('\n') };
+  return { file, name: '', start: a, end: b, code: lines.slice(a - 1, b).join('\n'), ...(whole && { whole }) };
+}
+// The long function a piece was cut from, when the answer has all of it and not just the piece.
+function wholeIn(code, long) {
+  const lines = code.split('\n'), p = pieces(code).find((x) => x.name === long.name); if (!p) return '';
+  const own = lines.slice(p.def - 1, p.end).join('\n');
+  return whole(own, long.code) && p.end - p.def >= (long.end - long.start) * 0.6 ? own : '';
 }
 
 const indentOf = (code) => Math.min(...code.split('\n').filter((l) => l.trim()).map((l) => l.match(/^[ \t]*/)[0].length));
@@ -56,6 +64,8 @@ export function parseRewrite(answer, piece) {
   if (CODE.test(piece.file || '')) code = unmark(code, piece.code);
   const gap = /^\s*(\/\/|#|\/\*)?\s*(\.\.\.|…|(rest|remainder) of|(existing|same|remaining|other) (code|as before))/im;
   if (gap.test(code) && !gap.test(piece.code)) return { error: 'You left code out. Write every line in full.' };
+  // All of a long function where a few lines were asked for: it replaces that function, so it is compared with that.
+  const full = piece.whole && wholeIn(code, piece.whole); if (full) { code = full; piece = piece.whole; }
   // Small models often drop the indentation the code has in its file.
   const want = indentOf(piece.code), got = indentOf(code);
   const last = (c) => indentOf(c.split('\n').filter((l) => l.trim()).at(-1)), first = piece.code.split('\n').find((l) => l.trim());
@@ -71,7 +81,7 @@ export function parseRewrite(answer, piece) {
   if (code.trim() === piece.code.trim()) return { error: 'The code is unchanged.' };
   if (bare(piece.code) && bare(code) === bare(piece.code) && CODE.test(piece.file || '')) return { error: 'Only comments or spacing changed, so the code still does the same. Change what it does.' };
   const say = (k) => answer.match(new RegExp(`^\\W*${k}\\W*:\\W*(.+)`, 'im'))?.[1].trim().slice(0, 600) || '';
-  return { code, problem: say('PROBLEM'), change: say('CHANGE') };
+  return { code, problem: say('PROBLEM'), change: say('CHANGE'), ...(full && { piece }) };
 }
 // Puts the new code in place. Returns a function that puts the old code back.
 export function apply(repo, piece, code) {

@@ -4,6 +4,8 @@ import os from 'node:os';
 import { gpuGB } from './gpu.js';
 import crypto from 'node:crypto';
 
+// The tests delete fixes and models. Without a folder of their own they would delete the real ones.
+if (process.env.NODE_TEST_CONTEXT && !process.env.PATCHLING_HOME) throw new Error('Run the tests with npm test, so that they get a folder of their own.');
 export const HOME = process.env.PATCHLING_HOME || path.join(os.homedir(), '.patchling');
 export const JOBS = path.join(HOME, 'jobs');
 export const WORK = path.join(HOME, 'work');

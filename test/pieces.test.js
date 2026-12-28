@@ -49,4 +49,8 @@ test('the reason decides when the number does not match it', () => {
   const list = [{ name: 'decodeCatalog' }, { name: 'Debrief' }, { name: 'audit' }, { name: '' }];
   assert.equal(settle({ index: 2, reason: 'The Debrief link points to Detective' }, list).index, 1);
   assert.equal(settle({ index: 2, reason: 'audit is called by Debrief' }, list).index, 2); assert.equal(settle({ index: 3, reason: 'It never stops' }, list).index, 3); assert.equal(settle(null, list), null);
+  // Naming a function that the chosen code calls is no reason to go to that function.
+  const calls = [{ name: 'renderCard', text: "1. a.js:5 in renderCard\n  recommendedCount('exam', n)" }, { name: 'recommendedCount', text: '2. b.js:9 in recommendedCount' }];
+  assert.equal(settle({ index: 0, reason: "It always uses `recommendedCount('exam', n)`" }, calls).index, 0);
+  assert.equal(settle({ index: 0, reason: 'recommendedCount gives 65' }, [{ name: 'other', text: '1. a.js:5 in other\n  x()' }, calls[1]]).index, 1);
 });

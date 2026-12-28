@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { WORK } from '../src/config.js';
 import { syntaxCheck, madeUp, failures, pieceAt, parseRewrite, apply, changeText } from '../src/rewrite.js';
@@ -60,4 +61,19 @@ test('a change of only comments or spacing is not a fix', () => {
   const piece = { file: 'a.js', name: 'f', code: '/** Adds one. */\nfunction f(a) {\n  // here\n  return a;\n}' }, say = (c) => parseRewrite(`\`\`\`js\n${c}\n\`\`\``, piece);
   assert.match(say('function f(a) {\n  return a;\n}').error, /Only comments/); assert.match(say('function f(a) {\n  // fixed\n    return a;\n}').error, /Only comments/);
   assert.equal(say('function f(a) {\n  return a + 1;\n}').error, undefined);
+});
+
+test('a long function sent back whole replaces that function, not the few lines asked for', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'whole-')), body = Array.from({ length: 70 }, (_, i) => `  step${i}(a);${i % 9 ? '' : '\n'}`).join('\n');
+  const long = `// Runs all steps.\nfunction long(a) {\n${body}\n  return a;\n}`, file = `const x = 1;\n\n${long}\n\nfunction next() {\n  return 2;\n}\n`;
+  fs.writeFileSync(path.join(repo, 'a.js'), file);
+  const p = pieceAt(repo, 'a.js', 4); assert.equal(p.name, ''); assert.equal(p.whole.name, 'long'); assert.ok(p.end - p.start < 15);
+  const answer = (code) => 'CHANGE: Step 5 runs twice.\n```\n' + code + '\n```', fixed = long.replace('  step5(a);', '  step5(a);\n  step5(a);');
+  const a = parseRewrite(answer(fixed), p); assert.equal(a.error, undefined); apply(repo, a.piece, a.code);
+  assert.equal(fs.readFileSync(path.join(repo, 'a.js'), 'utf8'), file.replace('  step5(a);', '  step5(a);\n  step5(a);'));
+  // Only the lines asked for still goes where those lines are, and far too much new code is still refused.
+  assert.equal(parseRewrite(answer(p.code.replace('step1(a)', 'step1(a, 2)')), p).piece, undefined);
+  assert.match(parseRewrite(answer(fixed.replace('  return a;', '  more(a);\n'.repeat(60) + '  return a;')), p).error, /too much new code/);
+  // One that stops halfway is not taken for the whole function.
+  assert.ok(parseRewrite(answer(fixed.slice(0, 700)), p).error); fs.rmSync(repo, { recursive: true });
 });

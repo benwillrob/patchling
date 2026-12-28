@@ -103,3 +103,22 @@ test('a fix that is close gets one more try, and stands when that is not better'
   const worse = await run('worse', [check, { ...rewritten("  return text.replace(/\\d/g, '{x}');"), has: 'it changed the result' }, ...rest], NUM, VERSIONS);
   assert.equal(worse.res.confirmed, 'review', worse.log.join('\n')); assert.match(worse.code, /'\{number\}'\)/);
 });
+
+const YES = [{ sys: 'You check whether a code change', say: 'ASKED: keep it\nDOES: Keeps the volume.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }];
+test('a change that could not be used is tried again in the same place', async () => {
+  const bad = { sys: 'You fix one bug by rewriting', once: true, say: 'I cannot.' }, pick = { sys: 'You find the piece', once: true, say: 'PICK save' };
+  const r = await run('stay', [...start, pick, { sys: 'You find the piece', say: 'PICK load' }, bad, { ...bad }, { ...bad }, { sys: 'You fix one bug by rewriting', say: SAVE }, ...YES]);
+  assert.match(r.code, /volume: state\.volume/, r.log.join('\n')); assert.equal(r.res.confirmed, 'review'); assert.match(r.log.join('\n'), /still here/);
+  assert.equal(r.log.filter((l) => /^Picked/.test(l)).length, 1);
+});
+test('it moves on when the model says the cause is not there', async () => {
+  const bad = { sys: 'You fix one bug by rewriting', has: 'Rewrite this piece of store.js:\n```\nexport function save', say: 'I cannot.' };
+  const r = await run('leave', [start[0], { sys: 'You check one piece of code', has: 'did not work', say: 'It keeps values.\nNO, load reads them.' }, start[1], { sys: 'You find the piece', once: true, say: 'PICK save' }, { sys: 'You find the piece', say: 'PICK load' }, bad, { sys: 'You fix one bug by rewriting', say: LOAD }, ...YES]);
+  assert.match(r.code, /state\.volume = data\.volume/, r.log.join('\n')); assert.match(r.log.join('\n'), /not here after all/);
+});
+test('after two tries in one place it still looks elsewhere', async () => {
+  const no = { sys: 'You check whether a code change', once: true, say: 'ASKED: keep it\nDOES: Only stores a value nobody reads.\nVERDICT: NO' }, first = 'Rewrite this piece of store.js:\n```\nexport function save';
+  const r = await run('twice', [...start, { sys: 'You find the piece', once: true, say: 'PICK save' }, { sys: 'You find the piece', say: 'PICK load' }, { sys: 'You fix one bug by rewriting', has: first, once: true, say: SAVE },
+    { sys: 'You fix one bug by rewriting', has: first, say: SAVE.replace('volume: state.volume', 'volume: +state.volume') }, { sys: 'You fix one bug by rewriting', say: LOAD }, no, { ...no }, ...YES]);
+  assert.match(r.code, /state\.volume = data\.volume/, r.log.join('\n')); assert.equal(r.log.filter((l) => /^Picked/.test(l)).length, 2);
+});

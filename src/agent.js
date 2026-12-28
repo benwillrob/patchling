@@ -142,12 +142,14 @@ export function namedIn(answer, list) {
   return best((c) => Math.min(at(`${c.file}:${c.line}`), c.name && c.name.length > 4 ? at(c.name) : Infinity)) ?? best((c) => (list.filter((o) => o.file === c.file).length === 1 ? at(c.file) : Infinity)) ?? -1;
 }
 // The reason is worth more than the number: a model that explains "the Debrief link" means Debrief, whatever number it wrote.
+// Unless the piece it chose uses that name itself: then the reason is about what this piece does with it.
 export function settle(pick, list) {
   if (!pick?.reason) return pick;
   const says = (c) => c.name && c.name.length > 4 && new RegExp(`(^|[^\\w$])${c.name.replace(/\$/g, '\\$')}(?![\\w$])`).test(pick.reason);
   if (says(list[pick.index])) return pick;
+  const used = (c) => new RegExp(`(^|[^\\w$])${c.name.replace(/\$/g, '\\$')}(?![\\w$])`).test(list[pick.index].text || '');
   const meant = list.map((c, i) => i).filter((i) => says(list[i]));
-  return meant.length === 1 ? { ...pick, index: meant[0] } : pick;
+  return meant.length === 1 && !used(list[meant[0]]) ? { ...pick, index: meant[0] } : pick;
 }
 export function parseChoice(text, count) {
   const line = text.split('\n').find((l) => l.trim()) || '', m = line.match(/^\W*(?:piece|number|answer)?\W*(\d+)\b[\s.:)*–—-]*(.*)/i);
@@ -232,8 +234,11 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       pick = settle(parseChoice(answer, list.length), list) || (named >= 0 ? { index: named, reason: '' } : null); // some name the place instead of its number
     // It is told to pick one. An answer with no number in it leaves the slower way.
     if (!pick) { log('say', `None of them fits. ${answer.slice(0, 200)}`); return null; }
+    // It still blames a function that was dropped only because no change there worked. That one gets another go, once.
+    const back = failed.find((b) => !b.back && b.name.length > 4 && !(list[pick.index].text || '').includes(`in ${b.name}\n`) && namedIn(pick.reason, [b]) === 0);
+    if (back) { back.back = true; ruledOut.delete(back.key); log('say', `It still points to ${back.name}, so that is tried again.`); return { ...back, reason: pick.reason, wide: true }; }
     const c = list[pick.index]; log('say', `Picked ${c.file}:${c.line}${c.name ? ` (${c.name})` : ''}. ${echoed(pick.reason) ? '' : pick.reason}`);
-    return { found: true, file: c.file, line: c.line, reason: (!echoed(pick.reason) && pick.reason) || idea.likely || issue.title, key: c.key, guess: !pick.reason || echoed(pick.reason) };
+    return { found: true, file: c.file, line: c.line, reason: (!echoed(pick.reason) && pick.reason) || idea.likely || issue.title, key: c.key, name: c.name || '', guess: !pick.reason || echoed(pick.reason) };
   }
 
   // Many bugs need two places changed, such as where something is saved and where it is loaded again. The first change
@@ -249,6 +254,18 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     return { file: c.file, line: c.line, reason: lacks, key: c.key };
   }
 
+  // Places where the model saw the cause but no change worked. That does not prove them wrong.
+  const failed = [];
+  const drop = (bug, why) => { ruledOut.set(bug.key || bug.file, why); if (bug.key && bug.name && !failed.some((b) => b.key === bug.key)) failed.push(bug); };
+  // A change that failed says little about the place. The model says whether the cause is still there, once for each place.
+  async function stay(bug, why) {
+    if (!bug.key || bug.stayed || left() <= 14) return false;
+    const piece = pieceAt(repo, bug.file, bug.line, true); if (!piece) return false;
+    bug.stayed = true; stage('inspect');
+    const c = parseCheck(await ask(CHECK, `${report}\n\nThe code:\n== ${piece.file}:${piece.start}-${piece.end} ${piece.name || ''}\n${piece.code}\n\nWhat is around it, for reference only:\n${surroundings(repo, files, bug)}\n\nA change was tried here and it did not work:\n${clip(why, 900)}\nThe change may have been wrong, or the place. Does the cause lie in this code?`, 180), piece.code);
+    log('say', c.ok ? 'The cause is still here, so this code gets another try.' : `The cause is not here after all. ${c.why}`);
+    return c.ok;
+  }
   // One quick look at the chosen piece before anything is changed. A wrong pick costs far more than this question.
   async function check(bug) {
     if (disowned(bug.reason)) { log('note', 'It says itself that this is not the cause, so it chooses again.'); return { ok: false, why: bug.reason }; }
@@ -312,12 +329,13 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     stage('solve');
     let note = feedback, tries = 3, part = null, open = (bug.check && bug.shown) || [];
     for (let go = 1; go <= tries; go++) {
-      const piece = pieceAt(repo, bug.file, bug.line, bug.wide); if (!piece) return null;
+      let piece = pieceAt(repo, bug.file, bug.line, bug.wide); if (!piece) return null;
       const where = `${piece.file}:${piece.start}-${piece.end}${piece.name ? ` ${piece.name}` : ''}`;
       const near = surroundings(repo, files, bug);
       log('tool', `rewrite: ${where}`);
       const a = parseRewrite(await ask(REWRITE, `${report}\n\nCause: ${bug.reason}${near ? `\n\nWhat is around it. You can read this but not change it, so do not write it again:\n${near}` : ''}\n\nRewrite this piece of ${piece.file}:\n\`\`\`\n${piece.code}\n\`\`\`${note}`, Math.round(tokensIn(piece.code) * 1.6) + 1200, { full: true }), piece);
       if (a.error) { log('error', a.error); note = `\n\nYour last answer could not be used. ${a.error}`; continue; }
+      piece = a.piece || piece; // the whole function, when the answer has all of it
       const odd = madeUp(piece.file, a.code, fs.readFileSync(`${repo}/${piece.file}`, 'utf8'));
       if (odd.length) { const why = `${odd.slice(0, 3).join(', ')} ${odd.length > 1 ? 'do' : 'does'} not exist in ${piece.file}.`; log('error', why); note = `\n\nYour last answer was:\n\`\`\`\n${clip(a.code, 3000)}\n\`\`\`\n\nIt cannot work: ${why} Use only names that the piece already has.`; continue; }
       const check = syntaxCheck(piece.file), parses = async () => !check || (await runSandboxed(dir, check, { timeout: 20000, signal }));
@@ -355,7 +373,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       return done;
     }
     if (part) { tests = part.tests; return part.fix; }
-    return null;
+    bug.failed = note; return null;
   }
 
   async function repair(bug, feedback) {
@@ -505,12 +523,23 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     await restore(tree); return null;
   }
   async function attempt(bug, other) {
-    let feedback = '', best = null, place = bug, done = '';
+    let feedback = '', best = null, place = bug, done = '', kept = false;
+    // Only when this place is finished with does the model choose another one.
+    const elsewhere = async (why) => {
+      drop(bug, `a change here did not resolve the issue: ${clip(why, 200)}`);
+      const next = other && left() > 14 ? await other() : null; if (!next) return null;
+      log('note', 'Trying a different piece of code.'); await reset(); return { result: await attempt(next) };
+    };
     await aim(bug); await reproduce(bug);
     for (let go = 1; go <= 2; go++) {
       const fix = await repair(place, feedback);
       if (fix.outOfSteps) { if (best) break; if (doubted) { await reset(); return null; } throw new Error(`No fix after ${taken()} steps.`); }
-      if (!fix.fixed) { if (!best) { ruledOut.set(bug.key || bug.file, fix.reason); await reset(); log('note', `That was not the cause. ${fix.reason}`); } break; }
+      if (!fix.fixed) {
+        if (best) break;
+        await reset(); const last = (bug.failed || '').trim();
+        if (go === 1 && await stay(bug, last || fix.reason)) { bug.wide = true; feedback = `\n\nEarlier tries at this code failed. Start again from the code as it is, with the simplest change that can work.\n${clip(last, 2500)}`; continue; }
+        drop(bug, fix.reason); log('note', `No change here worked. ${fix.reason}`); break;
+      }
       if (done) fix.changes = `${done} ${fix.changes || ''}`.trim();
       const c = await confirm(bug), broke = ['doubt', 'unsure', 'against'].includes(c.confirmed) ? '' : await runWhole();
       // The bug is gone, but a test that passed now fails. Either that test expects the bug or the change breaks something else.
@@ -530,13 +559,13 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
         bug.wide = true;
         feedback = `\n\nA first attempt is already in this code. It is in the right place, but it is not complete. Keep what it does and add what is missing:\n${clip(best.lacks, 900)}`; continue;
       }
-      // Otherwise improving the same change tends to go in circles, so look for a better cause first.
-      ruledOut.set(bug.key || bug.file, `a change here did not resolve the issue: ${clip(best.why, 200)}`);
-      const next = go === 1 && other && left() > 14 ? await other() : null;
-      if (next) { log('note', 'Trying a different piece of code.'); await reset(); return attempt(next); }
+      // Only its own test is against it: that failure is worth more than another place. Otherwise the model says whether to stay.
+      if (go === 1) kept = best.confirmed === 'against' || await stay(bug, `${clip(await diff(), 1500)}\n\nWhy it is not enough: ${best.why}`);
+      if (go === 1 && !kept) { const e = await elsewhere(best.why); if (e) return e.result; }
       feedback = `\n\nA first attempt is already in the files, but a check ${best.confirmed !== 'doubt' ? 'was not sure that it resolves' : 'said it does not resolve'} the issue: ${clip(best.why, 500)}\nImprove it, or call finish with fixed=false if the cause is somewhere else.`;
       if (go === 1) stage('solve');
     }
+    if (kept && best.confirmed !== 'against') { const e = await elsewhere(best.why); if (e) return e.result; }
     if (best) await reset();
     return null;
   }
