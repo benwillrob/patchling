@@ -9,7 +9,7 @@ export const canAppend = (f) => /\.((m|c)?[jt]sx?|py)$/.test(f); // languages wh
 
 // The test file that belongs to a source file: by name first, then one that mentions it.
 // A test that ran and got a wrong result speaks against the fix. One that could not run says nothing about it.
-const COULD_NOT_RUN = /\b(SyntaxError|IndentationError|TabError|ReferenceError|NameError|ImportError|ModuleNotFoundError|ERR_MODULE_NOT_FOUND|Cannot find (module|name)|is not defined|undefined: |cannot find symbol)\b/;
+const COULD_NOT_RUN = /\b(SyntaxError|IndentationError|TabError|ReferenceError|NameError|ImportError|ModuleNotFoundError|ERR_MODULE_NOT_FOUND|Cannot find (module|name)|is not defined|undefined: |cannot find symbol|PARSE_ERROR|Parse failure|Transform failed|Failed to (parse|resolve|load)|No test suite found)\b/;
 export const speaksAgainst = (run) => run.code !== 0 && !run.timedOut && !COULD_NOT_RUN.test(run.out);
 
 export function testFileFor(repo, tests, file, name) {
