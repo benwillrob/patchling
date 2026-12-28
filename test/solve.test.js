@@ -79,3 +79,20 @@ test('a fix that changes nothing, or gives another wrong result, is still reject
   const wrong = await run('wrong', versions("  return text.replace(/\\d+/g, '{x}');", 'It asks for one argument. NO'), NUM, VERSIONS);
   assert.equal(wrong.res.confirmed, 'doubt', wrong.log.join('\n'));
 });
+test('the model is told at once when its change leaves the bug as it was', async () => {
+  const plan = versions(GOOD, 'YES'), same = { ...rewritten("  let n = 0;\n  return text.replace(/[0-9]+/g, () => (++n === 1 ? '{number}' : '{number' + n + '}'));"), once: true };
+  const r = await run('again', [same, ...plan], NUM, VERSIONS);
+  assert.equal(r.res.confirmed, 'review', r.log.join('\n')); assert.match(r.code, /\{version\}/);
+  assert.match(fs.readFileSync(path.join(bin, 'asked.log'), 'utf8'), /It did not fix the bug[^]*got 'bump to \{number\}/);
+});
+test('a change that fixes part of the bug stays while the rest is added', async () => {
+  const code = `export function toTemplate(text) {\n  return text.replace(/\\d+/g, '#');\n}\n\nexport function variablesOf(template) {\n  return template.match(/#/g) || [];\n}\n`;
+  const one = "  text = text.replace(/\\d+\\.\\d+\\.\\d+/g, '{version}');", two = "  text = text.replace(/\\d+-\\d+-\\d+/g, '{date}');", end = "  return text.replace(/\\d+/g, '#');";
+  const plan = [{ sys: 'You write a few lines', say: "```\nexpect(toTemplate('to 1.2.3'), 'to {version}');\nexpect(toTemplate('on 2026-12-28'), 'on {date}');\n```" },
+    { ...rewritten(`${one}\n${two}\n${end}`), has: 'Keep it.' }, ...versions(`${one}\n${end}`, 'YES').slice(1)];
+  const r = await run('part', plan, code, VERSIONS);
+  assert.equal(r.res.confirmed, 'bug', r.log.join('\n')); assert.match(r.code, /\{version\}[^]*\{date\}/);
+  // When nothing better follows, the part that works is still what a person gets to see.
+  const half = await run('half', [plan[0], { sys: 'You fix one bug by rewriting', has: 'Keep it.', say: 'I cannot.' }, ...plan.slice(2)], code, VERSIONS);
+  assert.match(half.code, /\{version\}/); assert.equal(half.res.confirmed, 'doubt', half.log.join('\n'));
+});

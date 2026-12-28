@@ -310,8 +310,8 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   // The quick way to fix: the model writes the new piece, and the app puts it in place and tests it.
   async function rewrite(bug, feedback) {
     stage('solve');
-    let note = feedback;
-    for (let go = 1; go <= 3; go++) {
+    let note = feedback, tries = 3, part = null, open = (bug.check && bug.shown) || [];
+    for (let go = 1; go <= tries; go++) {
       const piece = pieceAt(repo, bug.file, bug.line, bug.wide); if (!piece) return null;
       const where = `${piece.file}:${piece.start}-${piece.end}${piece.name ? ` ${piece.name}` : ''}`;
       const near = surroundings(repo, files, bug);
@@ -333,8 +333,22 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
         // A test can expect the faulty behaviour itself. After one more try, a change that stops the bug is kept, marked as failing.
         if (t.code !== 0 && baseline !== 'failed' && !(go > 1 && bug.check && (await tryBug(bug)).state === 'fine')) { undo(); note = `${last}\n\nWith it these tests failed. Fix that, and still fix the issue:\n${failures(t.out)}`; continue; }
       }
-      return { fixed: true, title: (a.change || issue.title).split(/(?<=[.!?])\s/)[0].replace(/[.]$/, '').slice(0, 90), problem: a.problem || bug.reason, changes: a.change || 'See the changed lines.' };
+      const done = { fixed: true, title: (a.change || issue.title).split(/(?<=[.!?])\s/)[0].replace(/[.]$/, '').slice(0, 90), problem: a.problem || bug.reason, changes: [part?.fix.changes, a.change].filter(Boolean).join(' ') || 'See the changed lines.' };
+      // The same wrong result as before the change: say so while the piece is still at hand. The last try goes on to be judged,
+      // since it may be one half of a fix.
+      if (go < tries && open.length) {
+        const t = await tryBug(bug), still = (t.wrong || []).filter((w) => open.includes(w));
+        if (t.state === 'happens' && still.length) {
+          log('error', `The bug still happens: ${still.join('; ')}`);
+          const ran = `These lines were run with it:\n\`\`\`\n${bug.check}\n\`\`\`\nStill wrong: ${still.join('; ')}`;
+          // Part of it is right now. That part stays, and the next try only adds what is missing.
+          if (still.length < open.length) { log('note', 'Part of the bug is fixed. That change stays, and the rest is added to it.'); part = { fix: done, tests }; open = still; tries = 4; note = `\n\nYour last change fixed part of the bug and is already in this piece. Keep it. ${ran}\nAdd what is missing for that.`; continue; }
+          undo(); note = `${last}\n\nIt did not fix the bug. ${ran}\nWork out why your change does not reach that, and write a different one.`; continue;
+        }
+      }
+      return done;
     }
+    if (part) { tests = part.tests; return part.fix; }
     return null;
   }
 

@@ -47,3 +47,17 @@ test('the TypeScript check reports mistakes and steps aside when the compiler ca
   assert.equal(run('ts-none', '').status, 0); assert.equal(run('ts-throws', 'throw Error("no")').status, 0); assert.equal(run('ts-good', api('[]')).status, 0);
   const bad = run('ts-bad', api('[{messageText:"Expected a tag",start:0,file:{getLineAndCharacterOfPosition:()=>({line:2})}}]')); assert.equal(bad.status, 1); assert.match(bad.stderr, /Expected a tag at line 3/);
 });
+
+test('marks from a diff are taken out of an answer', () => {
+  const piece = { file: 'a.js', name: '', code: "const V = [\n  ['path', 1],\n  ['number', 2],\n];" }, say = (c) => parseRewrite(`CHANGE: x\n\`\`\`js\n${c}\n\`\`\``, piece).code;
+  const want = "const V = [\n  ['path', 1],\n  ['version', 3],\n  ['number', 4],\n];";
+  assert.equal(say("const V = [\n  ['path', 1],\n-  ['number', 2],\n+  ['version', 3],\n+  ['number', 4],\n];"), want);
+  assert.equal(say(" const V = [\n   ['path', 1],\n-  ['number', 2],\n+  ['version', 3],\n+  ['number', 4],\n ];"), want);
+  const list = { file: 'a.md', name: '', code: '- one\n- two' }; assert.equal(parseRewrite('```\n- one\n- three\n```', list).code, '- one\n- three');
+  assert.equal(parseRewrite('```\nkeys:\n- three\n```', { file: 'a.yml', name: '', code: 'keys: []' }).code, 'keys:\n- three');
+});
+test('a change of only comments or spacing is not a fix', () => {
+  const piece = { file: 'a.js', name: 'f', code: '/** Adds one. */\nfunction f(a) {\n  // here\n  return a;\n}' }, say = (c) => parseRewrite(`\`\`\`js\n${c}\n\`\`\``, piece);
+  assert.match(say('function f(a) {\n  return a;\n}').error, /Only comments/); assert.match(say('function f(a) {\n  // fixed\n    return a;\n}').error, /Only comments/);
+  assert.equal(say('function f(a) {\n  return a + 1;\n}').error, undefined);
+});

@@ -30,6 +30,17 @@ export function failures(out, max = 1800) {
   const at = lines.findIndex((l) => /✖|✗|×|not ok|FAIL|Error|panic|assert/i.test(l));
   return lines.slice(Math.max(0, at)).join('\n').slice(0, max);
 }
+const CODE = /\.(m|c)?[jt]sx?$|\.(py|rb|go|rs|java|kt|swift|c|h|cc|cpp|cs|php)$/;
+// Some answers mark the changed lines with + and -. Left in, the marks can still parse, as signs, and break the file.
+function unmark(code, old) {
+  const mark = /^[+-](?![+-]\s*\w+\s*[;)])/, lines = code.split('\n');
+  if (!lines.some((l) => mark.test(l)) || old.split('\n').some((l) => mark.test(l))) return code;
+  const had = new Set(old.split('\n').filter((l) => l.trim())), rest = lines.filter((l) => l.trim() && !mark.test(l));
+  const spaced = rest.filter((l) => l[0] === ' ' && had.has(l.slice(1))).length > rest.filter((l) => had.has(l)).length;
+  return lines.filter((l) => !/^-/.test(l) || !mark.test(l)).map((l) => (mark.test(l) || (spaced && l[0] === ' ') ? l.slice(1) : l)).join('\n');
+}
+// The code without comment lines and spacing: two pieces that are equal here do the same.
+const bare = (code) => code.replace(/^\s*\/\*[^]*?\*\/\s*$/gm, '').split('\n').map((l) => l.trim()).filter((l) => l && !/^(\/\/|#(?!\[|include|define|if|el|end)|\* |\*\/|--\s)/.test(l)).join('\n');
 // Reads "PROBLEM: / CHANGE: / code block". Returns { error } when it cannot be used as it is.
 export function parseRewrite(answer, piece) {
   const blocks = [...answer.matchAll(/```[^\n]*\n([\s\S]*?)\n?```/g)].map((m) => m[1]);
@@ -42,6 +53,7 @@ export function parseRewrite(answer, piece) {
   }
   let code = blocks.sort((a, b) => b.length - a.length)[0].replace(/\s+$/, '');
   if (!code.trim()) return { error: 'The code block was empty.' };
+  if (CODE.test(piece.file || '')) code = unmark(code, piece.code);
   const gap = /^\s*(\/\/|#|\/\*)?\s*(\.\.\.|…|(rest|remainder) of|(existing|same|remaining|other) (code|as before))/im;
   if (gap.test(code) && !gap.test(piece.code)) return { error: 'You left code out. Write every line in full.' };
   // Small models often drop the indentation the code has in its file.
@@ -57,6 +69,7 @@ export function parseRewrite(answer, piece) {
   const old = piece.code.split('\n').map((l) => l.trim()).filter((l) => l.length > 3), kept = new Set(code.split('\n').map((l) => l.trim())), gone = old.filter((l) => !kept.has(l)).length;
   if (gone > 5 && gone > old.length * 0.35 && code.split('\n').length < piece.code.split('\n').length - 3) return { error: `You left out ${gone} lines of the piece. Write all of it, and change only what the fix needs.` };
   if (code.trim() === piece.code.trim()) return { error: 'The code is unchanged.' };
+  if (bare(piece.code) && bare(code) === bare(piece.code) && CODE.test(piece.file || '')) return { error: 'Only comments or spacing changed, so the code still does the same. Change what it does.' };
   const say = (k) => answer.match(new RegExp(`^\\W*${k}\\W*:\\W*(.+)`, 'im'))?.[1].trim().slice(0, 600) || '';
   return { code, problem: say('PROBLEM'), change: say('CHANGE') };
 }
