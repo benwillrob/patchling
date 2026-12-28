@@ -12,7 +12,8 @@ B=$(mktemp -d)
 trap 'rm -rf "$B"' EXIT
 A="$B/Patchling.app/Contents"
 mkdir -p "$A/MacOS" "$A/Resources/app"
-swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Store.swift mac/Views.swift mac/ModelsView.swift mac/HistoryView.swift mac/CloseAppsView.swift mac/HuggingFace.swift mac/Claude.swift mac/Stages.swift mac/Code.swift mac/PatchlingApp.swift -o "$A/MacOS/Patchling"
+[ -n "$SEAL" ] && EXE="$A/MacOS/Patchling" || EXE="$B/Patchling"
+swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Store.swift mac/Views.swift mac/ModelsView.swift mac/HistoryView.swift mac/CloseAppsView.swift mac/HuggingFace.swift mac/Claude.swift mac/Stages.swift mac/Code.swift mac/PatchlingApp.swift -o "$EXE"
 swiftc mac/icon.swift -o "$B/icon" && "$B/icon" "$B/icon.iconset" && iconutil -c icns "$B/icon.iconset" -o "$A/Resources/AppIcon.icns"
 cp -R src package.json "$A/Resources/app/"
 cat > "$A/Info.plist" <<'P'
@@ -27,6 +28,10 @@ cat > "$A/Info.plist" <<'P'
 </dict></plist>
 P
 plutil -replace CFBundleShortVersionString -string "${VERSION:-0.1}" "$A/Info.plist"
-codesign --force -s - "$B/Patchling.app"
+# macOS ties the Keychain permission for the Claude key to this signature. Signing the whole app would change it with every
+# change to the engine, and macOS would ask for the password again. So a build for this Mac signs only the program itself.
+# A build to give to others (SEAL=1) is signed whole, because macOS refuses a downloaded app without that.
+if [ -n "$SEAL" ]; then codesign --force -s - "$B/Patchling.app"
+else codesign --force -s - -i local.patchling "$B/Patchling" && mv "$B/Patchling" "$A/MacOS/Patchling"; fi
 rm -rf "$OUT/Patchling.app" && mv "$B/Patchling.app" "$OUT/Patchling.app"
 echo "Built $OUT/Patchling.app"
