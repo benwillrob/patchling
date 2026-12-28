@@ -96,3 +96,10 @@ test('a change that fixes part of the bug stays while the rest is added', async 
   const half = await run('half', [plan[0], { sys: 'You fix one bug by rewriting', has: 'Keep it.', say: 'I cannot.' }, ...plan.slice(2)], code, VERSIONS);
   assert.match(half.code, /\{version\}/); assert.equal(half.res.confirmed, 'doubt', half.log.join('\n'));
 });
+test('a fix that is close gets one more try, and stands when that is not better', async () => {
+  const check = { sys: 'You write a few lines', say: "```\nexpect(toTemplate('bump to 1.2.3'), 'bump to {version}');\n```" }, near = "  return text.replace(/\\d+(\\.\\d+)*/g, '{number}');", rest = versions(near, 'YES').slice(1);
+  const exact = await run('exact', [check, { ...rewritten(GOOD), has: 'it changed the result' }, ...rest], NUM, VERSIONS);
+  assert.equal(exact.res.confirmed, 'bug', exact.log.join('\n')); assert.match(exact.code, /\{version\}/);
+  const worse = await run('worse', [check, { ...rewritten("  return text.replace(/\\d/g, '{x}');"), has: 'it changed the result' }, ...rest], NUM, VERSIONS);
+  assert.equal(worse.res.confirmed, 'review', worse.log.join('\n')); assert.match(worse.code, /'\{number\}'\)/);
+});

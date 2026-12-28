@@ -336,6 +336,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       const done = { fixed: true, title: (a.change || issue.title).split(/(?<=[.!?])\s/)[0].replace(/[.]$/, '').slice(0, 90), problem: a.problem || bug.reason, changes: [part?.fix.changes, a.change].filter(Boolean).join(' ') || 'See the changed lines.' };
       // The same wrong result as before the change: say so while the piece is still at hand. The last try goes on to be judged,
       // since it may be one half of a fix.
+      if (part?.close) { if ((await tryBug(bug)).state === 'fine') return done; undo(); break; }
       if (go < tries && open.length) {
         const t = await tryBug(bug), still = (t.wrong || []).filter((w) => open.includes(w));
         if (t.state === 'happens' && still.length) {
@@ -344,6 +345,11 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
           // Part of it is right now. That part stays, and the next try only adds what is missing.
           if (still.length < open.length) { log('note', 'Part of the bug is fixed. That change stays, and the rest is added to it.'); part = { fix: done, tests }; open = still; tries = 4; note = `\n\nYour last change fixed part of the bug and is already in this piece. Keep it. ${ran}\nAdd what is missing for that.`; continue; }
           undo(); note = `${last}\n\nIt did not fix the bug. ${ran}\nWork out why your change does not reach that, and write a different one.`; continue;
+        }
+        // The bug gives another result now. One more try to make it exactly what was asked for; if that is not better, this change stands.
+        if (t.state === 'happens' && !stillThere(bug.shown, t.wrong)) {
+          log('note', `Close: ${t.said}. One more try to make it exact.`); part = { fix: done, tests, close: true }; tries = go + 1;
+          note = `\n\nYour last change is already in this piece and it changed the result. Keep what it does. A small test still says: ${t.said}\nIf the issue asks for that result or suggests it, change the piece so that it gives it.`; continue;
         }
       }
       return done;
@@ -449,7 +455,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
         const results = `\n\nBefore the change: ${bug.shown?.join('; ')}\nWith the change: ${t.said}`;
         let fair = !stillThere(bug.shown, t.wrong);
         // Claude sees the results with the change itself, so it is not asked twice.
-        if (fair && !secondReady()) { const a = await ask(FAIR(SAFE), `${report}${results}`, 160); fair = /\bYES\b/.test(a) && !/\bNO\b/.test(a); }
+        if (fair && !secondReady()) { const a = await ask(FAIR(SAFE), `${report}${results}`, 160); log('say', `Is the new result right? ${clip(a.replace(/\s*\n\s*/g, ' '), 300)}`); fair = /\bYES\b/.test(a) && !/\bNO\b/.test(a); }
         if (!fair) { log('error', `The bug still happens: ${t.said}`); return { confirmed: 'doubt', why: `the bug still happens with this change: ${t.said}` }; }
         differs = `\n\nA small test gave these results. What it expects is a guess, so go by the issue.${results}`;
         log('note', `The result is different now, but not what the check expected: ${t.said}. The check may be wrong, so the fix is judged by the issue.`);
