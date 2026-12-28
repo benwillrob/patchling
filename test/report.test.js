@@ -17,7 +17,7 @@ test('model text cannot ping people or close other issues', () => {
 });
 test('automatic pull requests hold anything risky', () => {
   assert.equal(holdReason(job), '');
-  for (const bad of [{ tests: 'failed' }, { tests: 'none' }, { tests: 'not run' }, { warning: 'x' }, { foreign: true }, { foreign: true, random: true, noAI: true }, { confirmed: 'doubt' }, { confirmed: '' }, { files: ['.github/workflows/a.yml'] }, { diff: 'x'.repeat(300000) }]) assert.notEqual(holdReason({ ...job, ...bad }), '');
+  for (const bad of [{ tests: 'failed' }, { tests: 'none' }, { tests: 'not run' }, { warning: 'x' }, { foreign: true }, { foreign: true, random: true, noAI: true }, { confirmed: 'doubt' }, { confirmed: 'against' }, { confirmed: '' }, { files: ['.github/workflows/a.yml'] }, { diff: 'x'.repeat(300000) }]) assert.notEqual(holdReason({ ...job, ...bad }), '');
   assert.equal(holdReason({ ...job, foreign: true, random: true }), '');
 });
 test('spots projects that refuse AI-written changes', () => {

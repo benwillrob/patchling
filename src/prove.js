@@ -8,6 +8,10 @@ const family = (f) => (/\.(m|c)?[jt]sx?$/.test(f) ? 'js' : path.extname(f));
 export const canAppend = (f) => /\.((m|c)?[jt]sx?|py)$/.test(f); // languages where a test can simply go at the end of a file
 
 // The test file that belongs to a source file: by name first, then one that mentions it.
+// A test that ran and got a wrong result speaks against the fix. One that could not run says nothing about it.
+const COULD_NOT_RUN = /\b(SyntaxError|IndentationError|TabError|ReferenceError|NameError|ImportError|ModuleNotFoundError|ERR_MODULE_NOT_FOUND|Cannot find (module|name)|is not defined|undefined: |cannot find symbol)\b/;
+export const speaksAgainst = (run) => run.code !== 0 && !run.timedOut && !COULD_NOT_RUN.test(run.out);
+
 export function testFileFor(repo, tests, file, name) {
   const read = (t) => { try { return fs.readFileSync(path.join(repo, t), 'utf8'); } catch { return ''; } };
   // Browser tests need a running site and are not part of the usual test command, so a test there would prove nothing.

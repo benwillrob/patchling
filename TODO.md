@@ -25,7 +25,7 @@ Next, in this order:
 
 - [ ] **Offer the right function more often.** Replaying 40 past Homebrew fixes from their titles alone, the changed function was among the 8 for 20 of them.
 - [ ] **Test the new steps with more real bugs.** On four practice bugs with gpt-oss-20b, three were fixed and the bug check confirmed them. The fourth got a partial fix that was accepted.
-- [ ] **When the bug could not be made to happen, trust the fix less.** In that fourth case the model's own tests failed on its fix, and its review still said yes.
+- [x] Hold a fix when a test the model wrote for the issue fails with it, even if its review says yes
 - [ ] Update a test that expects the faulty behaviour, instead of only reporting it
 
 Later:

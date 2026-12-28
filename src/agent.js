@@ -11,7 +11,7 @@ import { choices, rank, show } from './pieces.js';
 import { surroundings } from './context.js';
 import { pieceAt, parseRewrite, apply, syntaxCheck, changeText, failures, madeUp } from './rewrite.js';
 import { tokensIn } from './memory.js';
-import { testFileFor, sample, parseTest, append } from './prove.js';
+import { testFileFor, sample, parseTest, append, speaksAgainst } from './prove.js';
 import { tooMuch } from './github.js';
 import { scan, list as signList } from './scan.js';
 
@@ -373,7 +373,10 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   }
 
   // Asks for a test of the fix and keeps it only when it fails without the fix and passes with it.
+  // The model's own tests that fail on its fix are remembered: they are evidence, whatever it says about the fix later.
+  let against = '';
   async function prove(bug) {
+    against = '';
     if (how === 'build' || tests !== 'passed' || !command || baseline === 'failed' || !bug?.file) return false;
     const file = testFileFor(repo, files.filter((f) => TEST.test(f)), bug.file, pieceAt(repo, bug.file, bug.line)?.name); if (!file) { log('note', 'There is no test file to add a test to, so the fix is not proven by a test.'); return false; }
     let note = '';
@@ -382,8 +385,9 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       if (!body) { note = '\n\nYour last answer was not a test in a code block. Write one.'; continue; }
       log('tool', `add a test: ${file}`); log('result', `Changed ${file}:1\n${body.split('\n').map((l) => `+${l}`).join('\n')}`);
       const undo = append(repo, file, body), only = commandFor?.([file]) || command, t = await runSandboxed(dir, only, { timeout: 60000, signal });
-      if (t.code === 0 && (await proves(only))) return true;
+      if (t.code === 0 && (await proves(only))) { against = ''; return true; }
       undo(); await changed();
+      if (speaksAgainst(t)) against = failures(t.out, 500);
       const why = t.code !== 0 ? `It fails with the fixed code:\n${failures(t.out, 1200)}` : 'It also passes with the old code, so it does not show the bug.';
       log('error', `The test was taken out again. ${why}`); note = `\n\nYour last test was:\n\`\`\`\n${body}\n\`\`\`\n${why}`;
     }
@@ -393,7 +397,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   // The best proof is a test that fails without the fix. Otherwise a fresh look at the change against the issue.
   async function confirm(bug) {
     stage('confirm');
-    let gone = false;
+    let gone = false; against = '';
     if (bug.check) {
       log('tool', `try the bug again: ${bug.file}`); const t = await tryBug(bug);
       if (t.state === 'happens') { log('error', `The bug still happens: ${t.said}`); return { confirmed: 'doubt', why: `the bug still happens with this change: ${t.said}` }; }
@@ -402,16 +406,19 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     const proven = tests === 'passed' && ((await proves(command)) || (await prove(bug)));
     if (proven) log('note', 'Confirmed: the new test fails without the fix and passes with it.');
     const sure = proven ? 'test' : gone ? 'bug' : '';
-    if (sure && !secondReady()) return { confirmed: sure };
+    // A fix that fails a test written for this issue waits for a person, also when the model or Claude approves of it.
+    const held = () => { log('note', 'A test the model wrote for this issue fails with this fix, so it is not accepted without you.'); return { confirmed: 'against', gone, why: `a test written for this issue fails with it:\n${against}` }; };
+    if (sure && !secondReady()) return against ? held() : { confirmed: sure };
     const question = `${report}\n\nThe change:\n${clip(await diff(), 9000)}`; let answer = '';
     if (secondReady()) try { answer = await secondOpinion(CONFIRM, question, signal); log('note', 'Claude checked this fix.'); } catch (e) {
       if (signal.aborted) throw e;
       log('note', `Claude could not check this fix: ${e.name === 'TimeoutError' ? 'it took too long' : e.message}.`);
     }
-    if (sure && (!answer || parseVerdict(answer) !== 'NO')) return { confirmed: sure };
+    if (sure && (!answer || parseVerdict(answer) !== 'NO')) return against ? held() : { confirmed: sure };
     answer ||= await ask(CONFIRM, question, 220);
     const word = parseVerdict(answer);
     log('say', `Does it resolve the issue? ${word}. ${answer.replace(/\s*\n\s*/g, ' ').slice(0, 400) || 'No answer'}`);
+    if (word === 'YES' && against) return held();
     return { confirmed: word === 'YES' ? 'review' : word === 'NO' ? 'doubt' : 'unsure', why: answer.match(/DOES\W*:\s*(.+)/i)?.[1] || answer.replace(/^\W*NO\W*/i, '') };
   }
 
@@ -425,19 +432,20 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       const fix = await repair(bug, feedback);
       if (fix.outOfSteps) { if (best) break; if (doubted) { await reset(); return null; } throw new Error(`No fix after ${taken()} steps.`); }
       if (!fix.fixed) { if (!best) { ruledOut.set(bug.key || bug.file, fix.reason); await reset(); log('note', `That was not the cause. ${fix.reason}`); } break; }
-      const c = await confirm(bug), broke = ['doubt', 'unsure'].includes(c.confirmed) ? '' : await runWhole();
+      const c = await confirm(bug), broke = ['doubt', 'unsure', 'against'].includes(c.confirmed) ? '' : await runWhole();
       // The bug is gone, but a test that passed now fails. Either that test expects the bug or the change breaks something else.
       // Changing it to please the test can bring the bug back, so a person decides, with the failure shown.
       if (broke && c.confirmed === 'bug') { log('note', 'The bug is gone, but another test fails now. That test may expect the old behaviour, so please check it.'); return { ...fix, ...c, tests, command, baseline, whole }; }
       best = { ...fix, ...(broke ? { confirmed: 'doubt', why: `other tests now fail: ${clip(broke, 300)}` } : c), tests, command, baseline, whole };
-      if (!['doubt', 'unsure'].includes(best.confirmed)) return best;
+      // When the bug itself is gone, trying again is not worth it: the test may be the one that is wrong.
+      if (!['doubt', 'unsure', 'against'].includes(best.confirmed) || best.gone) return best;
       // Unsure means trying again too. The first fix it was unsure about beats any it said no to.
-      if (!doubted || (doubted.confirmed === 'doubt' && best.confirmed === 'unsure')) doubted = { ...best, tree: await save() };
+      if (!doubted || (doubted.confirmed === 'doubt' && best.confirmed !== 'doubt')) doubted = { ...best, tree: await save() };
       // Improving the same change tends to go in circles, so look for a better cause first.
       ruledOut.set(bug.key || bug.file, `a change here did not resolve the issue: ${clip(best.why, 200)}`);
       const next = go === 1 && other && left() > 14 ? await other() : null;
       if (next) { log('note', 'Trying a different piece of code.'); await reset(); return attempt(next); }
-      feedback = `\n\nA first attempt is already in the files, but a check ${best.confirmed === 'unsure' ? 'was not sure that it resolves' : 'said it does not resolve'} the issue: ${clip(best.why, 500)}\nImprove it, or call finish with fixed=false if the cause is somewhere else.`;
+      feedback = `\n\nA first attempt is already in the files, but a check ${best.confirmed !== 'doubt' ? 'was not sure that it resolves' : 'said it does not resolve'} the issue: ${clip(best.why, 500)}\nImprove it, or call finish with fixed=false if the cause is somewhere else.`;
       if (go === 1) stage('solve');
     }
     if (best) await reset();
