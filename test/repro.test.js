@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WORK } from '../src/config.js';
-import { canTry, parseRepro, prepare, isolate, readRun } from '../src/repro.js';
+import { canTry, parseRepro, prepare, isolate, readRun, stillThere } from '../src/repro.js';
 
 const block = (s) => '```js\n' + s + '\n```';
 test('reads a check and refuses ones that show nothing', () => {
@@ -45,4 +45,14 @@ test('a try leaves nothing behind for the next one', () => {
   fs.writeFileSync(path.join(repo, 'a.cjs'), "const two = require('two');\nfunction get() { return two; }\n"); assert.equal(run('a.cjs', 'expect(get(), 2);').state, 'fine');
   assert.deepEqual(fs.readdirSync(repo).sort(), ['a.cjs', 'link.py', 'node_modules', 'store.py']); assert.ok(!fs.existsSync(place) && fs.existsSync(path.join(repo, 'node_modules/two/index.js')));
   fs.rmSync(base, { recursive: true });
+});
+
+test('a check only rejects a fix by itself when the result is still the same', () => {
+  const run = (...w) => readRun({ out: w.map((x) => `\nPATCHLING BUG ${JSON.stringify(x)}\n`).join('') + '\nPATCHLING FINE \n' }, '');
+  const old = run("expected '{number}', got '{number}.{number2}'", "expected '{date}', got '{number}-{number2}'");
+  assert.equal(old.state, 'happens'); assert.equal(old.wrong.length, 2);
+  assert.equal(stillThere(old.wrong, run("expected '{number}', got '{version}'").wrong), false);
+  assert.equal(stillThere(old.wrong, run("expected '{number}', got '{version}'", "expected '{date}', got '{number}-{number2}'").wrong), true);
+  assert.equal(stillThere(old.wrong, undefined), true);
+  assert.equal(readRun({ out: `\nPATCHLING BUG "expected 1, got 2"\n`, timedOut: true }, '').state, 'happens');
 });

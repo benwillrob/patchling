@@ -234,6 +234,11 @@ async function work(j, before = []) {
   const res = await solve({ dir, issue, files, project: aboutProject(repo), anyway: !!j.anyway, known, testCommand, testsFor, before: before0, commandFor: (list) => commandFor(repo, list, testCommand), check: j.check, proves, stage,
     reset: async () => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); },
     save: async () => { await changed(); return (await github.git(repo, ['write-tree'])).trim(); },
+    // Puts an earlier change on top of what is there now. False when the two touch the same lines.
+    combine: async (patch) => {
+      const f = path.join(dir, 'earlier.patch'); fs.writeFileSync(f, patch.endsWith('\n') ? patch : `${patch}\n`);
+      try { await github.git(repo, ['apply', '--check', f]); await github.git(repo, ['apply', f]); return true; } catch { return false; } finally { fs.rmSync(f, { force: true }); }
+    },
     restore: async (tree) => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); await github.git(repo, ['read-tree', '--reset', '-u', tree]); },
     diff: async () => { await changed(); return github.git(repo, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color']); },
     signal, log, gate, paused: () => worker.paused, changed, warn: (cmd) => { j.warning = `The model tried to reach private files, probably because the issue text told it to. It was blocked. Command: ${cmd.slice(0, 200)}`; save(j); } });

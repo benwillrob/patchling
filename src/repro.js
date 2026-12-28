@@ -10,7 +10,7 @@ const SLOW = /\b(freez\w*|froze\w*|hang\w*|hung|infinite|endless|never (ends?|fi
 
 export const REPRO = (safe) => `You write a few lines of code that show whether a bug happens. ${safe}
 The file with the code is already loaded, so call its functions directly. Do not import them and do not write them again.
-Do what the report describes, then call expect(actual, correct). The correct value is what the report says should happen, not what the code does now.
+Do what the report describes, then call expect(actual, correct). The correct value is what the report says should happen, not what the code does now. When the report names the correct result, copy it from there.
 Reply with only the lines, in one code block. This is an example for a different bug:
 \`\`\`
 const total = sumPrices([1, 2, 3]);
@@ -41,9 +41,9 @@ ${body}
 }
 {
   const same = process.getBuiltinModule('node:util').isDeepStrictEqual, show = (v) => process.getBuiltinModule('node:util').inspect(v, { depth: 4, breakLength: 200 }).slice(0, 300);
-  let asked = 0;
+  let asked = 0, wrong = 0;
   const end = (word, text) => { process.getBuiltinModule('node:fs').writeSync(1, '\\nPATCHLING ' + word + ' ' + text + '\\n'); process.exit(0); };
-  const expect = (actual, correct) => { asked++; if (!same(actual, correct)) end('BUG', 'expected ' + show(correct) + ', got ' + show(actual)); };
+  const expect = (actual, correct) => { asked++; if (!same(actual, correct) && wrong++ < 4) process.getBuiltinModule('node:fs').writeSync(1, '\\nPATCHLING BUG ' + JSON.stringify('expected ' + show(correct) + ', got ' + show(actual)) + '\\n'); };
   patchlingCheck(expect).then(() => end(asked ? 'FINE' : 'ERROR', asked ? '' : 'expect was never reached'), (e) => end('ERROR', String(e && e.stack || e).slice(0, 900)));
 }
 `;
@@ -56,14 +56,15 @@ ${body.split('\n').map((l) => (l.trim() ? `    ${l}` : l)).join('\n')}
 
 
 def _patchling_run():
-    import os, sys, traceback
-    asked = []
+    import json, os, sys, traceback
+    asked, wrong = [], []
     def end(word, text):
         sys.stdout.write("\\nPATCHLING " + word + " " + text + "\\n"); sys.stdout.flush(); os._exit(0)
     def expect(actual, correct=True):
         asked.append(1)
-        if actual != correct:
-            end("BUG", "expected " + repr(correct)[:300] + ", got " + repr(actual)[:300])
+        if actual != correct and len(wrong) < 4:
+            wrong.append(1)
+            sys.stdout.write("\\nPATCHLING BUG " + json.dumps("expected " + repr(correct)[:300] + ", got " + repr(actual)[:300]) + "\\n"); sys.stdout.flush()
     try:
         ${wait ? 'import asyncio; asyncio.run(_patchling_check(expect))' : '_patchling_check(expect)'}
     except BaseException:
@@ -150,12 +151,22 @@ export function prepare(repo, file, body, python = 'python3') {
 }
 // What a run says: the bug happens, everything is fine, or the check itself does not work.
 export function readRun(run, issueText) {
-  const m = run.out.match(/PATCHLING (BUG|FINE|ERROR) ?([^]*)/), said = (m?.[2] || run.out).trim().slice(0, 900);
+  // Every wrong result is listed, so that a later run can be compared with this one. They count whatever happens after them.
+  const wrong = [...run.out.matchAll(/^PATCHLING BUG (".*")$/gm)].map((w) => { try { return JSON.parse(w[1]); } catch { return w[1]; } });
+  if (wrong.length) return { state: 'happens', said: wrong.join('; '), wrong };
+  const m = run.out.match(/PATCHLING (FINE|ERROR) ?([^]*)/), said = (m?.[2] || run.out).trim().slice(0, 900);
   if (run.timedOut) return SLOW.test(issueText) ? { state: 'happens', said: 'It never finished.' } : { state: 'broken', said: 'It did not finish in time.' };
-  if (m?.[1] === 'BUG') return { state: 'happens', said: said.split('\n')[0] };
   if (m?.[1] === 'FINE') return { state: 'fine', said: 'Everything is as it should be.' };
   // A crash is the bug when the report shows the same message. Otherwise the check is at fault.
   const error = said.match(/^\s*(?:\w*(?:Error|Exception)\w*): (.+)$/m)?.[1]?.trim() || '';
   if (m && error.length > 11 && issueText.includes(error)) return { state: 'happens', said: `It crashes: ${error}` };
   return { state: 'broken', said: said || 'It stopped without an answer.' };
 }
+
+// A check that still fails is not always right: the model wrote what it expects. The same wrong result as before means
+// the bug is still there. A different result may be a good fix that the check did not foresee, so it is compared with the report.
+export const stillThere = (before = [], now = []) => !now.length || !before.length || now.some((w) => before.includes(w));
+export const FAIR = (safe) => `You compare what a program does now with what a bug report asks for. ${safe}
+A small test was written for the report. Its expected value is a guess and can be wrong. Ignore it where the report does not ask for exactly that.
+A name the report gives after "such as" or "for example" is a suggestion: another result that does what is asked is also right.
+First say in one sentence what the report asks for. Then reply with YES if every result now does that, or NO if one does not.`;

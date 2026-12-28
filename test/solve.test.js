@@ -1,0 +1,81 @@
+// The whole way from an issue to a fix, with a scripted model in place of a real one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { HOME, WORK, settings } from '../src/config.js';
+import { solve } from '../src/agent.js';
+import { unload } from '../src/model.js';
+
+const bin = path.join(HOME, 'bin'); fs.mkdirSync(bin, { recursive: true });
+fs.writeFileSync(path.join(bin, 'fake.gguf'), 'x');
+fs.writeFileSync(path.join(bin, 'llama-server'), `#!/usr/bin/env node
+const http = require('http'), port = process.argv[process.argv.indexOf('--port') + 1], fs = require('fs'), plan = JSON.parse(fs.readFileSync(__dirname + '/plan.json', 'utf8')), used = {};
+http.createServer((q, r) => { let s = ''; q.on('data', (d) => s += d).on('end', () => {
+  if (q.url !== '/v1/chat/completions') return r.end('{}');
+  const m = JSON.parse(s).messages, sys = m[0].content, user = m.at(-1).content;
+  const rule = plan.find((p, i) => sys.startsWith(p.sys) && (!p.has || user.includes(p.has)) && (!p.once || !used[i]) && (used[i] = 1));
+  fs.appendFileSync(__dirname + '/asked.log', JSON.stringify({ sys: sys.slice(0, 40), user, answer: rule?.say }) + '\\n');
+  let say = rule ? rule.say : 'NONE';
+  const pick = say.match(/^PICK (.+)/); if (pick) say = (user.match(new RegExp('^(\\\\d+)\\\\. .*\\\\b' + pick[1] + '\\\\b', 'm')) || [, '1'])[1] + ' - It loses the volume.';
+  r.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: say }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
+}); }).listen(port, '127.0.0.1');
+`, { mode: 0o755 });
+process.env.PATH = `${bin}:${process.env.PATH}`; Object.assign(settings, { model: path.join(bin, 'fake.gguf'), memoryCapGB: 8 });
+
+const STORE = `const box = {};\nexport const state = { name: 'a', volume: 1 };\n\nexport function save() {\n  box.data = {\n    name: state.name,\n  };\n}\n\nexport function reset() {\n  state.name = 'a';\n  state.volume = 1;\n}\n\nexport function load() {\n  const data = box.data;\n  state.name = data.name;\n}\n`;
+const SAVE = 'PROBLEM: x\nCHANGE: Saves the volume.\n```js\nexport function save() {\n  box.data = {\n    name: state.name,\n    volume: state.volume,\n  };\n}\n```', LOAD = 'PROBLEM: x\nCHANGE: Loads the volume.\n```js\nexport function load() {\n  const data = box.data;\n  state.name = data.name;\n  state.volume = data.volume ?? 1;\n}\n```';
+async function run(name, plan, store = STORE, issue = { title: 'Volume resets after reload', body: 'The volume is not kept by `save` and `load`.' }) {
+  const dir = path.join(WORK, name), repo = path.join(dir, 'repo'), log = []; fs.mkdirSync(repo, { recursive: true });
+  const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  fs.writeFileSync(path.join(repo, 'store.js'), store); fs.writeFileSync(path.join(repo, 'package.json'), '{"type":"module"}');
+  git('init', '-q'); git('add', '.'); git('-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qm', 'one');
+  fs.writeFileSync(path.join(bin, 'plan.json'), JSON.stringify(plan)); fs.writeFileSync(path.join(bin, 'asked.log'), ''); unload();
+  const changed = async () => { git('add', '-A'); return git('diff', '--cached', '--name-only'); };
+  const res = await solve({ dir, issue: { number: 1, ...issue }, files: ['store.js', 'package.json'], testCommand: '', signal: new AbortController().signal,
+    log: (kind, text) => log.push(text), gate: async () => {}, paused: () => false, warn() {}, changed, proves: async () => false,
+    reset: async () => { git('reset', '-q', '--hard', 'HEAD'); git('clean', '-fdq'); }, save: async () => { await changed(); return git('write-tree').trim(); },
+    restore: async (t) => { git('reset', '-q', '--hard', 'HEAD'); git('read-tree', '--reset', '-u', t); }, diff: async () => { await changed(); return git('diff', '--cached'); },
+    combine: async (p) => { const f = path.join(dir, 'p'); fs.writeFileSync(f, p); try { git('apply', '--check', f); git('apply', f); return true; } catch { return false; } } });
+  await changed(); unload();
+  return { res, log, code: fs.readFileSync(path.join(repo, 'store.js'), 'utf8') };
+}
+const start = [{ sys: 'You write a few lines', say: 'CANNOT: not here.' }, { sys: 'You check one piece of code', say: 'It keeps values.\nYES' }];
+const both = (r) => /volume: state\.volume/.test(r.code) && /state\.volume = data\.volume/.test(r.code);
+
+test('a fix with two halves is completed in the second place', async () => {
+  const r = await run('two', [...start, { sys: 'You find the piece', has: 'Still missing', say: 'PICK load' }, { sys: 'You find the piece', say: 'PICK save' },
+    { sys: 'You fix one bug by rewriting', has: 'Write only what is still missing', say: LOAD }, { sys: 'You fix one bug by rewriting', say: SAVE },
+    { sys: 'You check whether a code change', say: 'ASKED: keep it\nDOES: Keeps the volume.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', once: true, say: 'MISSING: load never reads the saved volume.' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }]);
+  assert.ok(both(r), r.log.join('\n')); assert.equal(r.res.confirmed, 'review'); assert.match(r.res.changes, /Saves the volume.*Loads the volume/);
+});
+test('two changes that were each not enough are tried together', async () => {
+  const r = await run('halves', [...start, { sys: 'You find the piece', once: true, say: 'PICK save' }, { sys: 'You find the piece', say: 'PICK load' },
+    { sys: 'You fix one bug by rewriting', has: 'Rewrite this piece of store.js:\n```\nexport function save', say: SAVE }, { sys: 'You fix one bug by rewriting', say: LOAD },
+    { sys: 'You check whether a code change', once: true, say: 'ASKED: keep it\nDOES: Only stores a value nobody reads.\nVERDICT: NO' }, { sys: 'You check whether a code change', once: true, say: 'ASKED: keep it\nDOES: Reads a value nobody stores.\nVERDICT: NO' },
+    { sys: 'You check whether a code change', say: 'ASKED: keep it\nDOES: Keeps the volume.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }]);
+  assert.ok(both(r), r.log.join('\n')); assert.equal(r.res.confirmed, 'review');
+});
+test('a finished fix in one place stays in one place', async () => {
+  const r = await run('one', [...start, { sys: 'You find the piece', say: 'PICK save' }, { sys: 'You fix one bug by rewriting', say: SAVE },
+    { sys: 'You check whether a code change', say: 'ASKED: keep it\nDOES: Keeps the volume.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }]);
+  assert.equal(r.res.confirmed, 'review'); assert.ok(!/data\.volume/.test(r.code) && /volume: state\.volume/.test(r.code));
+});
+
+const NUM = `export function toTemplate(text) {\n  let n = 0;\n  return text.replace(/\\d+/g, () => (++n === 1 ? '{number}' : '{number' + n + '}'));\n}\n\nexport function variablesOf(template) {\n  return template.match(/\\{\\w+\\}/g) || [];\n}\n`;
+const VERSIONS = { title: 'Versions become several arguments', body: '`toTemplate` turns `bump to 1.2.3` into `bump to {number}.{number2}.{number3}`.\n\n**Expected:** one argument, such as `{version}`.' };
+const rewritten = (say) => ({ sys: 'You fix one bug by rewriting', say: `PROBLEM: x\nCHANGE: Uses one argument.\n\`\`\`js\nexport function toTemplate(text) {\n${say}\n}\n\`\`\`` });
+const versions = (fix, fair) => [{ sys: 'You write a few lines', say: "```\nexpect(toTemplate('bump to 1.2.3'), 'bump to {number}');\n```" }, { sys: 'You check one piece of code', say: 'It fills in arguments.\nYES' }, { sys: 'You find the piece', say: 'PICK toTemplate' },
+  rewritten(fix), { sys: 'You compare what a program does', say: fair }, { sys: 'You check whether a code change', say: 'ASKED: one argument\nDOES: Gives one argument.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }];
+const GOOD = "  return text.replace(/\\d+(\\.\\d+)+/g, '{version}');";
+test('a good fix is not rejected because the check expected another name', async () => {
+  const r = await run('name', versions(GOOD, 'It asks for one argument. YES'), NUM, VERSIONS);
+  assert.equal(r.res.confirmed, 'review', r.log.join('\n')); assert.match(r.code, /\{version\}/); assert.match(r.log.join('\n'), /The check may be wrong/);
+});
+test('a fix that changes nothing, or gives another wrong result, is still rejected', async () => {
+  const same = await run('same', versions("  let n = 0;\n  return text.replace(/[0-9]+/g, () => (++n === 1 ? '{number}' : '{number' + n + '}'));", 'YES'), NUM, VERSIONS);
+  assert.equal(same.res.confirmed, 'doubt', same.log.join('\n')); assert.match(same.log.join('\n'), /The bug still happens/);
+  const wrong = await run('wrong', versions("  return text.replace(/\\d+/g, '{x}');", 'It asks for one argument. NO'), NUM, VERSIONS);
+  assert.equal(wrong.res.confirmed, 'doubt', wrong.log.join('\n'));
+});

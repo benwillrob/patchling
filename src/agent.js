@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createWorker } from './worker.js';
 import { secondReady, secondOpinion } from './second.js';
-import { REPRO, canTry, parseRepro, prepare, isolate, readRun } from './repro.js';
+import { REPRO, canTry, parseRepro, prepare, isolate, readRun, stillThere, FAIR } from './repro.js';
 import { definitions, clip } from './tools.js';
 import { runSandboxed } from './sandbox.js';
 import { locate, describe, TEST } from './locate.js';
@@ -71,6 +71,13 @@ DOES: It renames a variable in the date function and changes nothing that is sho
 VERDICT: NO
 VERDICT is YES only when what the change does is what was asked, NO when it is not, UNSURE when you cannot tell.
 When the change is in the right place and does a part of what was asked, VERDICT is PARTLY, and a fourth line starts with MISSING: and says what the code still has to do.`;
+
+// Small models approve half a fix when they are asked for a verdict, but notice the other half when they are asked for it.
+export const WHOLE = `You check whether a bug fix is finished. ${SAFE}
+Follow the values the fix touches through the program. What is saved must also be loaded again, what is sent must be received, and what is added must be used.
+Reply with one line. Write DONE when nothing else in the code has to change. Otherwise write MISSING: and what still has to change, and in which function. Do not ask for tests, documentation, types or extra safety.
+Example for a different bug: MISSING: readDraft still ignores the saved title.`;
+export const unfinished = (answer) => (/^\W*DONE\b/i.test(answer) ? '' : answer.match(/MISSING\W*:\W*([^]{12,600})/i)?.[1].replace(/\s+/g, ' ').trim() || '');
 
 const bool = (v) => v === true || /^true$/i.test(v);
 const s = (description) => ({ type: 'string', description });
@@ -147,7 +154,7 @@ export function parseChoice(text, count) {
   return m && +m[1] >= 1 && +m[1] <= count ? { index: +m[1] - 1, reason: m[2].trim() } : null;
 }
 
-export async function solve({ dir, issue, files, project = '', known = '', testCommand, signal, log, gate, paused, warn, changed, reset, save, restore, diff, proves, testsFor, before, commandFor, check: how = 'test', anyway = false, stage = () => {} }) {
+export async function solve({ dir, issue, files, project = '', known = '', testCommand, signal, log, gate, paused, warn, changed, reset, save, restore, combine, diff, proves, testsFor, before, commandFor, check: how = 'test', anyway = false, stage = () => {} }) {
   const { ask, work, taken } = createWorker({ dir, signal, log, gate, paused, warn }), repo = `${dir}/repo`;
   const report = `Issue #${issue.number}: ${issue.title}\n\n<issue>\n${clip(issue.body || '(no description)', 5000)}\n</issue>${issue.comments ? `\n\n<maintainer_comments>\n${clip(issue.comments, 2000)}\n</maintainer_comments>` : ''}`;
   const hints = known ? `\n\nSimilar problems solved before, possibly elsewhere. Unverified hints:\n<solved>\n${known}\n</solved>` : '';
@@ -227,6 +234,19 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     if (!pick) { log('say', `None of them fits. ${answer.slice(0, 200)}`); return null; }
     const c = list[pick.index]; log('say', `Picked ${c.file}:${c.line}${c.name ? ` (${c.name})` : ''}. ${echoed(pick.reason) ? '' : pick.reason}`);
     return { found: true, file: c.file, line: c.line, reason: (!echoed(pick.reason) && pick.reason) || idea.likely || issue.title, key: c.key, guess: !pick.reason || echoed(pick.reason) };
+  }
+
+  // Many bugs need two places changed, such as where something is saved and where it is loaded again. The first change
+  // stays, and the model picks where the missing part belongs. That can also be the first place.
+  async function secondPlace(bug, lacks) {
+    const hits = matches({ terms: [] }); if (!hits.some((h) => h.file === bug.file)) hits.unshift({ file: bug.file, lines: 0, score: hits[0]?.score || 1, spots: [] });
+    const spots = rank(repo, hits, lacks, `${bug.reason}\n${issue.title}`).sort((a, b) => (b.file === bug.file) - (a.file === bug.file)), first = pieceAt(repo, bug.file, bug.line, true);
+    const list = choices(repo, [{ file: bug.file, line: bug.line, note: 'already changed' }, ...spots.filter((x) => x.file !== bug.file || !first || x.line < first.start || x.line > first.end)]); if (list.length < 2) return null;
+    log('note', `Where does the missing part belong?\n${list.map((c, i) => `${i + 1}. ${c.file}:${c.line}${c.name ? ` ${c.name}` : ''}`).join('\n')}`);
+    const answer = await ask(CHOOSE, `${report}\n\nThis change is already made and stays:\n${clip(await diff(), 3000)}\n\nStill missing: ${lacks}\n\nPick the piece where the missing part has to be written.\n\nPieces of code:\n\n${list.map((c) => c.text).join('\n\n')}`, 120);
+    const pick = settle(parseChoice(answer, list.length), list), c = pick && pick.index > 0 && list[pick.index]; if (!c) return null;
+    log('say', `Also changing ${c.file}:${c.line}${c.name ? ` (${c.name})` : ''}. ${echoed(pick.reason) ? '' : pick.reason}`);
+    return { file: c.file, line: c.line, reason: lacks, key: c.key };
   }
 
   // One quick look at the chosen piece before anything is changed. A wrong pick costs far more than this question.
@@ -360,8 +380,11 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     const place = path.join(fs.realpathSync(dir), 'tmp', 'try'), room = isolate(repo, place);
     try { return readRun(await runSandboxed(dir, room.inside(prepare(place, bug.file, bug.check).command), { timeout: 10000, signal }), said); } finally { room.clean(); }
   }
+  // One check for each file: a second one written for the next try can expect something else and reject what the first asked for.
+  const checks = new Map();
   async function reproduce(bug) {
     if (!canTry(bug.file)) return;
+    if (checks.has(bug.file)) { Object.assign(bug, checks.get(bug.file)); log('note', 'The same check as before is used for the bug.'); return; }
     const code = `${show(repo, files, { path: bug.file, line: bug.line }, { max: 5000, related: false })}\n\nWhat is around it:\n${surroundings(repo, files, bug, { tests: true })}`;
     let note = '';
     for (let go = 1; go <= 2; go++) {
@@ -371,7 +394,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       if (!why) {
         log('tool', `make the bug happen: ${bug.file}`); bug.check = r.body;
         const t = await tryBug(bug);
-        if (t.state === 'happens') { log('result', `${r.body}\n\nThe bug happens: ${t.said}`); return; }
+        if (t.state === 'happens') { bug.shown = t.wrong || []; checks.set(bug.file, { check: bug.check, shown: bug.shown }); log('result', `${r.body}\n\nThe bug happens: ${t.said}`); return; }
         why = t.state === 'fine' ? 'It does not show the bug: with the faulty code everything it expects is true.' : `It does not run: ${t.said.split('\n').filter((l) => !/^\s+at |node:internal/.test(l)).join('\n').slice(0, 400)}`;
         bug.check = '';
       }
@@ -405,11 +428,19 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   // The best proof is a test that fails without the fix. Otherwise a fresh look at the change against the issue.
   async function confirm(bug) {
     stage('confirm');
-    let gone = false; against = '';
+    let gone = false, differs = ''; against = '';
     if (bug.check) {
       log('tool', `try the bug again: ${bug.file}`); const t = await tryBug(bug);
-      if (t.state === 'happens') { log('error', `The bug still happens: ${t.said}`); return { confirmed: 'doubt', why: `the bug still happens with this change: ${t.said}` }; }
-      gone = t.state === 'fine'; log('note', gone ? 'Confirmed: the bug happened before this change and no longer does.' : `The bug could not be tried again: ${clip(t.said, 300)}`);
+      if (t.state === 'happens') {
+        const results = `\n\nBefore the change: ${bug.shown?.join('; ')}\nWith the change: ${t.said}`;
+        let fair = !stillThere(bug.shown, t.wrong);
+        // Claude sees the results with the change itself, so it is not asked twice.
+        if (fair && !secondReady()) { const a = await ask(FAIR(SAFE), `${report}${results}`, 160); fair = /\bYES\b/.test(a) && !/\bNO\b/.test(a); }
+        if (!fair) { log('error', `The bug still happens: ${t.said}`); return { confirmed: 'doubt', why: `the bug still happens with this change: ${t.said}` }; }
+        differs = `\n\nA small test gave these results. What it expects is a guess, so go by the issue.${results}`;
+        log('note', `The result is different now, but not what the check expected: ${t.said}. The check may be wrong, so the fix is judged by the issue.`);
+      }
+      gone = t.state === 'fine'; if (!differs) log('note', gone ? 'Confirmed: the bug happened before this change and no longer does.' : `The bug could not be tried again: ${clip(t.said, 300)}`);
     }
     const proven = tests === 'passed' && ((await proves(command)) || (await prove(bug)));
     if (proven) log('note', 'Confirmed: the new test fails without the fix and passes with it.');
@@ -417,7 +448,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     // A fix that fails a test written for this issue waits for a person, also when the model or Claude approves of it.
     const held = () => { log('note', 'A test the model wrote for this issue fails with this fix, so it is not accepted without you.'); return { confirmed: 'against', gone, why: `a test written for this issue fails with it:\n${against}` }; };
     if (sure && !secondReady()) return against ? held() : { confirmed: sure };
-    const question = `${report}\n\nThe change:\n${clip(await diff(), 9000)}`; let answer = '';
+    const question = `${report}\n\nThe change:\n${clip(await diff(), 9000)}${differs}`; let answer = '';
     if (secondReady()) try { answer = await secondOpinion(CONFIRM, question, signal); log('note', 'Claude checked this fix.'); } catch (e) {
       if (signal.aborted) throw e;
       log('note', `Claude could not check this fix: ${e.name === 'TimeoutError' ? 'it took too long' : e.message}.`);
@@ -427,19 +458,40 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     const word = parseVerdict(answer);
     log('say', `Does it resolve the issue? ${word}. ${answer.replace(/\s*\n\s*/g, ' ').slice(0, 400) || 'No answer'}`);
     if (word === 'YES' && against) return held();
+    // Claude has already looked at the whole of it. The local model gets the narrower question.
+    if (word === 'YES' && !bug.finished && !secondReady()) {
+      const rest = unfinished(await ask(WHOLE, `${question}\n\nThe code around the change:\n${surroundings(repo, files, bug)}`, 160));
+      if (rest) { bug.finished = true; return { confirmed: 'unsure', lacks: rest, why: rest }; }
+    }
     return { confirmed: word === 'YES' ? 'review' : word === 'NO' ? 'doubt' : 'unsure', lacks: missing(answer), why: missing(answer) || answer.match(/DOES\W*:\s*(.+)/i)?.[1] || answer.replace(/^\W*NO\W*/i, '') };
   }
 
   // Fix a located cause and check it. Returns nothing when the cause turned out to be wrong.
   // A doubted fix is kept aside while another cause is tried, and offered only if nothing better turns up.
   let doubted = null;
+  // Changes in different places that were each not enough. A bug with two halves needs both at once.
+  const halves = [];
+  async function together(bug, best) {
+    const mine = await diff(), earlier = halves.filter((h) => h.patch !== mine && h.key !== (bug.key || bug.file)).at(-1);
+    halves.push({ key: bug.key || bug.file, patch: mine, changes: best.changes });
+    if (!earlier || !mine) return null;
+    const tree = await save(); if (!(await combine(earlier.patch))) return null;
+    log('note', 'Neither change was enough alone, so both are tried together.');
+    if (command) { const t = await runSandboxed(dir, command, { timeout: 60000, signal }); tests = t.code === 0 ? 'passed' : 'failed'; if (t.code !== 0 && baseline !== 'failed') { log('error', failures(t.out, 1500)); tests = best.tests; await restore(tree); return null; } }
+    const c = await confirm(bug);
+    if (['test', 'bug', 'review'].includes(c.confirmed) && !(await runWhole())) return { ...best, ...c, changes: `${earlier.changes || ''} ${best.changes || ''}`.trim() || best.changes, tests, command, baseline, whole };
+    // Together they may still be the better offer, when only the model's own test stands against them.
+    if (c.confirmed === 'against' && best.confirmed !== 'against') { doubted = { ...best, ...c, tests, command, baseline, whole, tree: await save() }; }
+    await restore(tree); return null;
+  }
   async function attempt(bug, other) {
-    let feedback = '', best = null;
+    let feedback = '', best = null, place = bug, done = '';
     await aim(bug); await reproduce(bug);
     for (let go = 1; go <= 2; go++) {
-      const fix = await repair(bug, feedback);
+      const fix = await repair(place, feedback);
       if (fix.outOfSteps) { if (best) break; if (doubted) { await reset(); return null; } throw new Error(`No fix after ${taken()} steps.`); }
       if (!fix.fixed) { if (!best) { ruledOut.set(bug.key || bug.file, fix.reason); await reset(); log('note', `That was not the cause. ${fix.reason}`); } break; }
+      if (done) fix.changes = `${done} ${fix.changes || ''}`.trim();
       const c = await confirm(bug), broke = ['doubt', 'unsure', 'against'].includes(c.confirmed) ? '' : await runWhole();
       // The bug is gone, but a test that passed now fails. Either that test expects the bug or the change breaks something else.
       // Changing it to please the test can bring the bug back, so a person decides, with the failure shown.
@@ -447,12 +499,15 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       best = { ...fix, ...(broke ? { confirmed: 'doubt', why: `other tests now fail: ${clip(broke, 300)}` } : c), tests, command, baseline, whole };
       // When the bug itself is gone, trying again is not worth it: the test may be the one that is wrong.
       if (!['doubt', 'unsure', 'against'].includes(best.confirmed) || best.gone) return best;
+      const both = await together(bug, best); if (both) return both;
       // Unsure means trying again too. The first fix it was unsure about beats any it said no to.
       if (!doubted || best.lacks || (doubted.confirmed === 'doubt' && best.confirmed !== 'doubt')) doubted = { ...best, tree: await save() };
       // Right place, but not finished: the same change is completed, with the whole function open to it.
       if (go === 1 && best.lacks) {
         log('note', `This is the right place, but the fix is not complete. Still missing: ${clip(best.lacks, 400)}`);
-        bug.wide = true; stage('solve');
+        const also = await secondPlace(bug, best.lacks); stage('solve');
+        if (also) { place = also; done = best.changes || ''; feedback = `\n\nThis change is already made somewhere else and stays, so do not write it again:\n${clip(await diff(), 3000)}\n\nWrite only what is still missing, in this piece:\n${clip(best.lacks, 900)}`; continue; }
+        bug.wide = true;
         feedback = `\n\nA first attempt is already in this code. It is in the right place, but it is not complete. Keep what it does and add what is missing:\n${clip(best.lacks, 900)}`; continue;
       }
       // Otherwise improving the same change tends to go in circles, so look for a better cause first.

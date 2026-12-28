@@ -26,7 +26,7 @@ Done, being measured:
 
 Next, in this order:
 
-- [ ] **Change two places in one fix**, such as where something is saved and where it is loaded
+- [x] Change two places in one fix, such as where something is saved and where it is loaded
 - [ ] Run the project's type check on a fix
 
 - [ ] **Offer the right function more often.** Replaying 40 past Homebrew fixes from their titles alone, the changed function was among the 8 for 20 of them.
