@@ -77,3 +77,9 @@ test('a long function sent back whole replaces that function, not the few lines 
   // One that stops halfway is not taken for the whole function.
   assert.ok(parseRewrite(answer(fixed.slice(0, 700)), p).error); fs.rmSync(repo, { recursive: true });
 });
+test('words that a page shows are not taken for made-up names', () => {
+  const page = 'p b li button title item n count onClick go className';
+  for (const ok of ['<p>user-added (local)</p>', '<p>Pick the item(s) you added. Then go on.</p>', "<p>Don't use removed(old) ones, it's gone.</p>", '<b>{count}</b> <p>{n} added(s)</p>', '<button onClick={() => go(n)} className="a">\n  Add (e.g. one)\n</button>', '<p>See https://x.org/added(1)</p>', "{/* user-added (local) */}"]) assert.deepEqual(madeUp('a.tsx', ok, page), [], ok);
+  for (const bad of ['<p>{invented(n)}</p>', '<button onClick={() => invented(n)}>Go (now)</button>', '<li>added (x)</li>\n{invented.map((i) => i.a)}', "if (n > invented(count)) { go('a'); }", "const a = 'x', b = invented(n);", 'const [a] = useState<string>(n);\ninvented(a)']) assert.deepEqual(madeUp('a.tsx', bad, page + ' useState string map'), ['invented'], bad);
+  assert.deepEqual(madeUp('a.ts', 'const a = <string>invented(n);', page), ['invented']);
+});

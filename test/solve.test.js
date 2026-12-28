@@ -26,15 +26,16 @@ process.env.PATH = `${bin}:${process.env.PATH}`; Object.assign(settings, { model
 
 const STORE = `const box = {};\nexport const state = { name: 'a', volume: 1 };\n\nexport function save() {\n  box.data = {\n    name: state.name,\n  };\n}\n\nexport function reset() {\n  state.name = 'a';\n  state.volume = 1;\n}\n\nexport function load() {\n  const data = box.data;\n  state.name = data.name;\n}\n`;
 const SAVE = 'PROBLEM: x\nCHANGE: Saves the volume.\n```js\nexport function save() {\n  box.data = {\n    name: state.name,\n    volume: state.volume,\n  };\n}\n```', LOAD = 'PROBLEM: x\nCHANGE: Loads the volume.\n```js\nexport function load() {\n  const data = box.data;\n  state.name = data.name;\n  state.volume = data.volume ?? 1;\n}\n```';
-async function run(name, plan, store = STORE, issue = { title: 'Volume resets after reload', body: 'The volume is not kept by `save` and `load`.' }) {
+async function run(name, plan, store = STORE, issue = { title: 'Volume resets after reload', body: 'The volume is not kept by `save` and `load`.' }, more = {}) {
   const dir = path.join(WORK, name), repo = path.join(dir, 'repo'), log = []; fs.mkdirSync(repo, { recursive: true });
   const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   fs.writeFileSync(path.join(repo, 'store.js'), store); fs.writeFileSync(path.join(repo, 'package.json'), '{"type":"module"}');
+  for (const [f, text] of Object.entries(more.files || {})) fs.writeFileSync(path.join(repo, f), text);
   git('init', '-q'); git('add', '.'); git('-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qm', 'one');
   fs.writeFileSync(path.join(bin, 'plan.json'), JSON.stringify(plan)); fs.writeFileSync(path.join(bin, 'asked.log'), ''); unload();
   const changed = async () => { git('add', '-A'); return git('diff', '--cached', '--name-only'); };
-  const res = await solve({ dir, issue: { number: 1, ...issue }, files: ['store.js', 'package.json'], testCommand: '', signal: new AbortController().signal,
-    log: (kind, text) => log.push(text), gate: async () => {}, paused: () => false, warn() {}, changed, proves: async () => false,
+  const res = await solve({ dir, issue: { number: 1, ...issue }, files: ['store.js', 'package.json', ...Object.keys(more.files || {})], testCommand: more.command || '', signal: new AbortController().signal,
+    log: (kind, text) => log.push(text), gate: async () => {}, paused: () => false, warn() {}, changed, proves: async () => !!more.test && fs.readFileSync(path.join(repo, more.test), 'utf8').includes("test('saves'"),
     reset: async () => { git('reset', '-q', '--hard', 'HEAD'); git('clean', '-fdq'); }, save: async () => { await changed(); return git('write-tree').trim(); },
     restore: async (t) => { git('reset', '-q', '--hard', 'HEAD'); git('read-tree', '--reset', '-u', t); }, diff: async () => { await changed(); return git('diff', '--cached'); },
     combine: async (p) => { const f = path.join(dir, 'p'); fs.writeFileSync(f, p); try { git('apply', '--check', f); git('apply', f); return true; } catch { return false; } } });
@@ -121,4 +122,16 @@ test('after two tries in one place it still looks elsewhere', async () => {
   const r = await run('twice', [...start, { sys: 'You find the piece', once: true, say: 'PICK save' }, { sys: 'You find the piece', say: 'PICK load' }, { sys: 'You fix one bug by rewriting', has: first, once: true, say: SAVE },
     { sys: 'You fix one bug by rewriting', has: first, say: SAVE.replace('volume: state.volume', 'volume: +state.volume') }, { sys: 'You fix one bug by rewriting', say: LOAD }, no, { ...no }, ...YES]);
   assert.match(r.code, /state\.volume = data\.volume/, r.log.join('\n')); assert.equal(r.log.filter((l) => /^Picked/.test(l)).length, 2);
+});
+const TESTED = { command: 'node --test', files: { 'store.test.js': "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { reset } from './store.js';\ntest('resets', () => { reset(); assert.ok(1); });\n" }, test: 'store.test.js' };
+const ONE = [...start, { sys: 'You find the piece', say: 'PICK save' }, { sys: 'You fix one bug by rewriting', say: SAVE }, { sys: 'You check whether a code change', say: 'ASKED: keep it\nDOES: Keeps the volume.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }];
+test('a test that forgot its imports gets them, and then proves the fix', async () => {
+  const r = await run('forgets', [...ONE, { sys: 'You write one short test', say: "```js\ntest('saves', () => { reset(); save(); assert.equal(state.volume, 1); });\n```" }], STORE, undefined, TESTED), log = r.log.join('\n');
+  assert.match(log, /did not import save, so that is added: import \{ save \} from '\.\/store\.js'/); assert.match(log, /did not import state/); assert.doesNotMatch(log, /taken out again/); assert.equal(r.res.confirmed, 'test', log);
+});
+test('a test that crashes does not count against the fix, a wrong result does', async () => {
+  const crash = await run('crashes', [...ONE, { sys: 'You write one short test', say: "```js\ntest('saves', () => { nothingLikeIt(); assert.ok(1); });\n```" }], STORE, undefined, TESTED), log = crash.log.join('\n');
+  assert.match(log, /could not run properly, which says nothing about the fix/); assert.notEqual(crash.res.confirmed, 'against'); assert.notEqual(crash.res.confirmed, 'doubt', log);
+  const wrong = await run('disagrees', [...ONE, { sys: 'You write one short test', say: "```js\ntest('saves', () => { reset(); assert.equal(1, 2); });\n```" }], STORE, undefined, TESTED);
+  assert.match(wrong.log.join('\n'), /ran and got a wrong result with the fixed code/);
 });

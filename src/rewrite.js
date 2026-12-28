@@ -95,8 +95,10 @@ export function apply(repo, piece, code) {
 const BUILT_IN = new Set([...Object.getOwnPropertyNames(globalThis), ...'window document navigator location localStorage sessionStorage history screen alert confirm prompt require module exports __dirname __filename process Buffer global self chrome browser requestAnimationFrame cancelAnimationFrame getComputedStyle React jQuery HTMLElement Element Node Image Audio FileReader XMLHttpRequest MutationObserver ResizeObserver IntersectionObserver describe test it expect assert jest vi if for while switch return typeof function catch new await yield super this import async delete void throw in of instanceof else do case'.split(' ')]);
 export function madeUp(file, code, fileText) {
   if (!/\.(m|c)?[jt]sx?$/.test(file)) return [];
-  const plain = code.replace(/\/\*[^]*?\*\/|\/\/.*$/gm, '').replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/g, "''").replace(/`(?:\\.|[^`\\])*`/g, (t) => (t.match(/\$\{([^}]*)\}/g) || []).join(' '));
-  const known = new Set(fileText.match(/[A-Za-z_$][\w$]*/g) || []), used = new Set([...plain.matchAll(/(?<![\w$.?])([A-Za-z_$][\w$]*)\s*(?:\(|\.(?!\.)|\?\.|\[)/g)].map((m) => m[1]));
+  const plain = code.replace(/\/\*[^]*?\*\/|\/\/.*$/gm, '').replace(/(?<!\w)'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/g, "''").replace(/`(?:\\.|[^`\\])*`/g, (t) => (t.match(/\$\{([^}]*)\}/g) || []).join(' '));
+  // Words that a page shows, such as "user-added (local)" or "item(s)", are not code.
+  const shown = /\.[mc]?ts$/.test(file) ? plain : plain.replace(/((?:<\/|(?<![\w$])<)(?:[A-Za-z][\w.-]*)?(?:\s(?:[^<>]|=>)*?)?(?<!=)>)[^<>{}]*/g, '$1').replace(/\}[^<>{};=]*(?=<\/)/g, '}');
+  const known = new Set(fileText.match(/[A-Za-z_$][\w$]*/g) || []), used = new Set([...shown.matchAll(/(?<![\w$.?])([A-Za-z_$][\w$]*)(?:\(|\s*\.(?=[\w$#])|\s*\?\.|\[)/g)].map((m) => m[1]));
   const declared = (n) => new RegExp(`\\b(const|let|var|function|class)\\s+(${n}\\b|[{\\[][^=;]*\\b${n}\\b)|\\(([^()]*[^\\w$.])?${n}\\b[^()]*\\)\\s*(=>|\\{)|\\b${n}\\s*=>|,\\s*${n}\\s*=[^=]`.replace(/\$(?=\\b)/g, '\\$')).test(plain);
   return [...used].filter((n) => !known.has(n) && !BUILT_IN.has(n) && !declared(n.replace(/\$/g, '\\$')));
 }

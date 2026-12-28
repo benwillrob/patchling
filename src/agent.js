@@ -11,7 +11,7 @@ import { choices, rank, show } from './pieces.js';
 import { surroundings } from './context.js';
 import { pieceAt, parseRewrite, apply, syntaxCheck, changeText, failures, madeUp } from './rewrite.js';
 import { tokensIn } from './memory.js';
-import { testFileFor, sample, parseTest, append, speaksAgainst } from './prove.js';
+import { testFileFor, sample, parseTest, append, speaksAgainst, lacking, importFor } from './prove.js';
 import { tooMuch } from './github.js';
 import { scan, list as signList } from './scan.js';
 
@@ -61,8 +61,8 @@ function sumPrices(prices) {
 }
 \`\`\``;
 const PROVE = `You write one short test for a bug that was just fixed. The test must fail with the old code and pass with the new code. ${SAFE}
-Use only what the test file already imports. Test the behaviour in the report, not the way the code is written.
-Reply with only the new test in one code block, in the same style as the existing tests.`;
+Test the behaviour in the report, not the way the code is written. Keep the mocks that the other tests in the file use.
+Reply with only the new test in one code block, in the same style as the existing tests. Import what it needs and the file does not import yet.`;
 export const CONFIRM = `You check whether a code change really resolves a reported issue. Be strict: a change that is harmless but does not address the report is a NO. ${SAFE}
 Tests and documentation are added separately, so do not ask for them.
 Reply with exactly three short lines. This is an example for a different report:
@@ -450,15 +450,20 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     const file = testFileFor(repo, files.filter((f) => TEST.test(f)), bug.file, pieceAt(repo, bug.file, bug.line)?.name); if (!file) { log('note', 'There is no test file to add a test to, so the fix is not proven by a test.'); return false; }
     let note = '';
     for (let go = 1; go <= 2; go++) {
-      const body = parseTest(await ask(PROVE, `${report}\n\nThe fix:\n${clip(await diff(), 4000)}\n\nFrom the test file ${file}:\n\`\`\`\n${sample(fs.readFileSync(`${repo}/${file}`, 'utf8'))}\n\`\`\`${note}`, 900, { full: true }), /\.py$/.test(file));
+      let body = parseTest(await ask(PROVE, `${report}\n\nThe fix:\n${clip(await diff(), 4000)}\n\nFrom the test file ${file}:\n\`\`\`\n${sample(fs.readFileSync(`${repo}/${file}`, 'utf8'))}\n\`\`\`${note}`, 900, { full: true }), /\.py$/.test(file), fs.readFileSync(`${repo}/${file}`, 'utf8'));
       if (!body) { note = '\n\nYour last answer was not a test in a code block. Write one.'; continue; }
       log('tool', `add a test: ${file}`); log('result', `Changed ${file}:1\n${body.split('\n').map((l) => `+${l}`).join('\n')}`);
-      const undo = append(repo, file, body), only = commandFor?.([file]) || command, t = await runSandboxed(dir, only, { timeout: 60000, signal });
+      const only = commandFor?.([file]) || command, run = () => runSandboxed(dir, only, { timeout: 60000, signal });
+      let undo = append(repo, file, body), t = await run();
+      // A name it forgot to import is looked up, instead of losing the test over it.
+      for (let n = 0, name, line; n < 4 && t.code !== 0 && (name = lacking(t.out)) && body.includes(name) && (line = importFor(repo, files, file, name, bug.file)) && !body.includes(line); n++) {
+        log('note', `The test did not import ${name}, so that is added: ${line}`); undo(); body = `${line}\n${body}`; undo = append(repo, file, body); t = await run();
+      }
       if (t.code === 0 && (await proves(only))) { against = ''; return true; }
       undo(); await changed();
-      if (speaksAgainst(t)) against = failures(t.out, 500);
-      const why = t.code !== 0 ? `It fails with the fixed code:\n${failures(t.out, 1200)}` : 'It also passes with the old code, so it does not show the bug.';
-      log('error', `The test was taken out again. ${why}`); note = `\n\nYour last test was:\n\`\`\`\n${body}\n\`\`\`\n${why}`;
+      const wrong = speaksAgainst(t, body); if (wrong) against = failures(t.out, 500);
+      const why = t.code === 0 ? 'It also passes with the old code, so it does not show the bug.' : `${wrong ? 'It ran and got a wrong result with the fixed code' : 'It could not run properly, which says nothing about the fix'}:\n${failures(t.out, 1200)}`;
+      log(wrong ? 'error' : 'note', `The test was taken out again. ${why}`); note = `\n\nYour last test was:\n\`\`\`\n${body}\n\`\`\`\n${why}`;
     }
     return false;
   }
