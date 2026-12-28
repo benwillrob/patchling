@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { gpuGB } from './gpu.js';
 import crypto from 'node:crypto';
 
 export const HOME = process.env.PATCHLING_HOME || path.join(os.homedir(), '.patchling');
@@ -34,8 +35,9 @@ const defaults = {
   label: 'patchling',
   repos: {},            // "owner/name": { watch, setup, test }
 };
-// The most a person can choose. The graphics chip gets about three quarters of the memory (17.8 of 24 GB on an M3), so more would do nothing.
-export const maxMemoryGB = Math.max(8, Math.floor((os.totalmem() / 1024 ** 3) * 0.75));
+// The most a person can choose. The graphics chip gets about three quarters of the memory (17.8 of 24 GB on an M3), so more would do nothing
+// unless the person has raised that limit, see gpu.js.
+export const maxMemoryGB = Math.max(8, Math.floor((os.totalmem() / 1024 ** 3) * 0.75), Math.floor(gpuGB()));
 // The most Patchling suggests for itself: it should feel like a background app.
 export const politeGB = (os.totalmem() / 1024 ** 3) * 0.4;
 export const settings = { ...defaults, ...readJSON(file, {}) };
