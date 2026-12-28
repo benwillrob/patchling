@@ -21,7 +21,13 @@ Done, being measured:
 - [x] Show the code around a piece as read-only, and let the model change only the piece
 - [x] Make the bug happen before the fix, and require it to be gone after
 
+- [x] Offer code between the functions of a big component, and favour names the report quotes. On 75 fixed issues from public projects the right piece is now offered for 60, up from 48
+- [x] Finish a fix that is only partly done instead of starting over somewhere else
+
 Next, in this order:
+
+- [ ] **Change two places in one fix**, such as where something is saved and where it is loaded
+- [ ] Run the project's type check on a fix
 
 - [ ] **Offer the right function more often.** Replaying 40 past Homebrew fixes from their titles alone, the changed function was among the 8 for 20 of them.
 - [ ] **Test the new steps with more real bugs.** On four practice bugs with gpt-oss-20b, three were fixed and the bug check confirmed them. The fourth got a partial fix that was accepted.

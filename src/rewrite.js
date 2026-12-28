@@ -6,11 +6,13 @@ import { pieces } from './pieces.js';
 // quote old text exactly, count lines, or find its place in a file.
 const MOST = 60, ADDED = 40;
 
-export function pieceAt(repo, file, line) {
+// `wide` gives the largest function around the line that can still be rewritten, for a fix that needs more than one place.
+const WIDE = 90;
+export function pieceAt(repo, file, line, wide = false) {
   let text; try { text = fs.readFileSync(path.join(repo, file), 'utf8'); } catch { return null; }
   const lines = text.split('\n'), at = Math.min(Math.max(1, line), lines.length);
-  const own = pieces(text).filter((p) => p.def <= at && p.end >= at).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
-  if (own && own.end - own.start < MOST) return { file, name: own.name, start: own.start, end: own.end, code: lines.slice(own.start - 1, own.end).join('\n') };
+  const all = pieces(text).filter((p) => p.def <= at && p.end >= at).sort((a, b) => (a.end - a.start) - (b.end - b.start)), big = wide && all.filter((p) => p.end - p.start < WIDE).at(-1), own = big || all[0];
+  if (big || own && own.end - own.start < MOST) return { file, name: own.name, start: own.start, end: own.end, code: lines.slice(own.start - 1, own.end).join('\n') };
   // Outside a function, or in a huge one: the block around the line, up to the nearest blank lines.
   // Never past the end of the function it is in, or the start of the next one would be part of the piece.
   let a = at, b = at; const lo = own ? own.start : 1, hi = own ? own.end : lines.length;

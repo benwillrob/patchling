@@ -95,6 +95,37 @@ export function isolate(repo, room) {
   return { inside: (command) => `cd ${q(room)} && export HOME="$PWD/.patchling-home" TMPDIR="$PWD/.patchling-home/" && ${command}`, clean: () => fs.rmSync(room, { recursive: true, force: true }) };
 }
 
+const HOOK = `import { registerHooks, createRequire } from 'node:module';
+import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL, fileURLToPath } from 'node:url';
+const ends = ['', '.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs', '.cjs', '.json', '/index.ts', '/index.tsx', '/index.js', '/index.jsx'], short = [];
+for (const f of ['tsconfig.json', 'tsconfig.app.json', 'jsconfig.json']) try {
+  const o = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\\s*\\/\\/.*$/gm, '').replace(/,(\\s*[}\\]])/g, '$1')).compilerOptions || {};
+  for (const [k, v] of Object.entries(o.paths || {})) short.push([k.replace(/\\*$/, ''), path.resolve(o.baseUrl || '.', v[0].replace(/\\*$/, ''))]);
+} catch {}
+if (!short.some(([k]) => k === '@/')) short.push(['@/', path.resolve('src')]);
+const find = (p) => { for (const e of ends) try { if (fs.statSync(p + e).isFile()) return pathToFileURL(p + e).href; } catch {} if (/\\.jsx?$/.test(p)) for (const e of ['.ts', '.tsx']) try { fs.statSync(p.replace(/\\.jsx?$/, e)); return pathToFileURL(p.replace(/\\.jsx?$/, e)).href; } catch {} };
+// TypeScript and JSX go through the project's own compiler, when it has one. Node itself only removes simple types.
+let ts = null; try { ts = createRequire(path.resolve('package.json'))('typescript'); } catch {}
+registerHooks({
+  resolve(name, at, next) {
+    try { return next(name, at); } catch (e) {
+      const s = short.find(([k]) => k && name.startsWith(k)), from = at.parentURL?.startsWith('file:') ? path.dirname(fileURLToPath(at.parentURL)) : process.cwd();
+      const url = /^\\.{1,2}(\\/|$)/.test(name) ? find(path.resolve(from, name)) : s && find(path.join(s[1], name.slice(s[0].length)));
+      if (url) return { url, shortCircuit: true }; throw e;
+    }
+  },
+  load(url, at, next) {
+    if (/\\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|woff2?|mp3|mp4)(\\?.*)?$/.test(url)) return { format: 'module', source: 'export default "";', shortCircuit: true };
+    if (url.endsWith('.json')) return { format: 'module', source: 'export default ' + fs.readFileSync(new URL(url), 'utf8'), shortCircuit: true };
+    if (ts?.transpileModule && /^file:.*\\.([mc]?ts|tsx|jsx)$/.test(url) && !url.includes('/node_modules/')) {
+      const file = fileURLToPath(url), o = { module: 99, target: 99, jsx: 4, esModuleInterop: true };
+      return { format: 'module', source: ts.transpileModule(fs.readFileSync(file, 'utf8'), { fileName: file, compilerOptions: o }).outputText, shortCircuit: true };
+    }
+    return next(url, at);
+  },
+});
+`;
+
 // Writes the copy with the check at its end. Gives the command that runs it and a way to clean up.
 export function prepare(repo, file, body, python = 'python3') {
   const dir = path.dirname(file), ext = path.extname(file), py = PY.test(file), base = path.basename(file, ext).replace(/[^\w]/g, '_');
@@ -108,7 +139,11 @@ export function prepare(repo, file, body, python = 'python3') {
   } else if (TS.test(file) && fs.existsSync(path.join(repo, 'node_modules/.bin/esbuild'))) {
     const out = `${copy}.mjs`; made.push(out);
     command = `node_modules/.bin/esbuild ${q(copy)} --bundle --platform=node --format=esm --packages=external --loader:.css=empty --loader:.svg=text --loader:.png=empty --log-level=error --outfile=${q(out)} && node ${q(out)}`;
-  } else command = `node --no-warnings ${q(copy)}`;
+  } else {
+    // Projects leave out file endings and use short names such as "@/lib", which Node does not follow by itself.
+    const hook = `${copy}.hook.mjs`; made.push(hook); fs.writeFileSync(path.join(repo, hook), HOOK);
+    command = `node --no-warnings --import ./${q(hook)} ${q(copy)}`;
+  }
   // Whatever a script does when it is started directly should not run here.
   fs.writeFileSync(path.join(repo, copy), text.replace(/^#!.*/, '') + (py ? TAIL_PY(body) : TAIL_JS(body)));
   return { command, clean: () => { for (const f of made) fs.rmSync(path.join(repo, f), { force: true }); } };

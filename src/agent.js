@@ -64,11 +64,13 @@ const PROVE = `You write one short test for a bug that was just fixed. The test 
 Use only what the test file already imports. Test the behaviour in the report, not the way the code is written.
 Reply with only the new test in one code block, in the same style as the existing tests.`;
 export const CONFIRM = `You check whether a code change really resolves a reported issue. Be strict: a change that is harmless but does not address the report is a NO. ${SAFE}
+Tests and documentation are added separately, so do not ask for them.
 Reply with exactly three short lines. This is an example for a different report:
 ASKED: Dates should be shown in the user's own time zone.
 DOES: It renames a variable in the date function and changes nothing that is shown.
 VERDICT: NO
-VERDICT is YES only when what the change does is what was asked, NO when it is not or only partly, UNSURE when you cannot tell.`;
+VERDICT is YES only when what the change does is what was asked, NO when it is not, UNSURE when you cannot tell.
+When the change is in the right place and does a part of what was asked, VERDICT is PARTLY, and a fourth line starts with MISSING: and says what the code still has to do.`;
 
 const bool = (v) => v === true || /^true$/i.test(v);
 const s = (description) => ({ type: 'string', description });
@@ -104,7 +106,10 @@ export function fileNames(files, first = [], max = 1800) {
   return out.length ? `\n\nFiles in this project${out.length < files.length ? ` (${out.length} of ${files.length}, most relevant first)` : ''}. Use these exact names:\n${out.join('\n')}` : '';
 }
 // Reads the answer of the final check. A YES that takes itself back ("but it does not address the issue") is a NO.
+// What a fix in the right place still lacks. Finishing it is a better bet than starting over somewhere else.
+export const missing = (answer) => (/VERDICT\W*PARTLY/i.test(answer) && answer.match(/MISSING\W*:\W*([^]{12,900})/i)?.[1].replace(/\s+/g, ' ').trim()) || '';
 export function parseVerdict(answer) {
+  if (/VERDICT\W*PARTLY/i.test(answer)) return 'NO';
   const said = answer.match(/VERDICT\W*(YES|NO|UNSURE)\b/i)?.[1] || (/(ASKED|DOES)\W*:/i.test(answer) ? '' : answer.match(/^\W*(YES|NO|UNSURE)\b/i)?.[1]) || 'UNSURE', word = said.toUpperCase();
   const doubt = /\b(does|do|did|is|are|would|will)( not|n't) (\w+ ){0,3}(address|resolve|fix|solve|implement|add|provide|include|cover|what was asked)|\b(unrelated|only partly|partially|fails to|nothing to do with)\b|\bcore issue remains\b/i.test(answer.replace(/ASKED:.*/i, ''));
   // A bare NO explains nothing. It is not enough to throw away a fix that passes the tests, so a person decides.
@@ -118,7 +123,7 @@ export const disowned = (text) => /\b(un|not )related\b|\bnothing to do with\b|\
 export function parseCheck(answer, code) {
   const word = [...answer.matchAll(/(?:^|\n)\W*(YES|NO)\b/g)].at(-1) || [...answer.matchAll(/\b(YES|NO)\b/g)].at(-1), after = word ? answer.slice(word.index + word[0].length) : '';
   const flat = (l) => l.replace(/[`\s]/g, ''), said = flat(after), lines = code.split('\n'), at = lines.findIndex((l) => flat(l).length > 7 && said.includes(flat(l)));
-  return { ok: word?.[1] === 'YES' && !disowned(answer), sure: at >= 0, offset: Math.max(0, at), why: (word?.[1] === 'NO' ? after : answer).replace(/^[\s:,.—–-]+/, '').replace(/\s+/g, ' ').slice(0, 260) };
+  return { ok: word?.[1] === 'YES' && !disowned(answer), unclear: !word, sure: at >= 0, offset: Math.max(0, at), why: (word?.[1] === 'NO' ? after : answer).replace(/^[\s:,.—–-]+/, '').replace(/\s+/g, ' ').slice(0, 260) };
 }
 export const parsePicks = (text, count) => [...new Set((text.match(/\d+/g) || []).map(Number))].filter((n) => n >= 1 && n <= count).slice(0, SUSPECTS).map((n) => n - 1);
 
@@ -229,7 +234,10 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     if (disowned(bug.reason)) { log('note', 'It says itself that this is not the cause, so it chooses again.'); return { ok: false, why: bug.reason }; }
     const piece = pieceAt(repo, bug.file, bug.line); if (!piece) return { ok: false, why: 'It could not be read.' };
     stage('inspect'); log('tool', `check: ${piece.file}:${piece.start}-${piece.end}${piece.name ? ` ${piece.name}` : ''}`);
-    const c = parseCheck(await ask(CHECK, `${report}\n\nThe code:\n== ${piece.file}:${piece.start}-${piece.end} ${piece.name || ''}\n${piece.code}\n\nWhat is around it, for reference only:\n${surroundings(repo, files, bug)}`, 180), piece.code);
+    const asked = `${report}\n\nThe code:\n== ${piece.file}:${piece.start}-${piece.end} ${piece.name || ''}\n${piece.code}\n\nWhat is around it, for reference only:\n${surroundings(repo, files, bug)}`;
+    let c = parseCheck(await ask(CHECK, asked, 180), piece.code);
+    // It explained the code but never said yes or no. That is not a no.
+    if (c.unclear) c = parseCheck(await ask(CHECK, `${asked}\n\nYou looked at it before and said: ${c.why}\nDoes this code have to change? Write YES and the line, or NO and why.`, 180), piece.code);
     log('say', c.ok ? `This is the code to change${c.sure ? `, at line ${piece.start + c.offset}` : ''}. ${c.why}` : `This is not the code to change. ${c.why}`);
     return { ...c, line: c.sure ? piece.start + c.offset : bug.line };
   }
@@ -284,7 +292,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     stage('solve');
     let note = feedback;
     for (let go = 1; go <= 3; go++) {
-      const piece = pieceAt(repo, bug.file, bug.line); if (!piece) return null;
+      const piece = pieceAt(repo, bug.file, bug.line, bug.wide); if (!piece) return null;
       const where = `${piece.file}:${piece.start}-${piece.end}${piece.name ? ` ${piece.name}` : ''}`;
       const near = surroundings(repo, files, bug);
       log('tool', `rewrite: ${where}`);
@@ -419,7 +427,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     const word = parseVerdict(answer);
     log('say', `Does it resolve the issue? ${word}. ${answer.replace(/\s*\n\s*/g, ' ').slice(0, 400) || 'No answer'}`);
     if (word === 'YES' && against) return held();
-    return { confirmed: word === 'YES' ? 'review' : word === 'NO' ? 'doubt' : 'unsure', why: answer.match(/DOES\W*:\s*(.+)/i)?.[1] || answer.replace(/^\W*NO\W*/i, '') };
+    return { confirmed: word === 'YES' ? 'review' : word === 'NO' ? 'doubt' : 'unsure', lacks: missing(answer), why: missing(answer) || answer.match(/DOES\W*:\s*(.+)/i)?.[1] || answer.replace(/^\W*NO\W*/i, '') };
   }
 
   // Fix a located cause and check it. Returns nothing when the cause turned out to be wrong.
@@ -440,8 +448,14 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
       // When the bug itself is gone, trying again is not worth it: the test may be the one that is wrong.
       if (!['doubt', 'unsure', 'against'].includes(best.confirmed) || best.gone) return best;
       // Unsure means trying again too. The first fix it was unsure about beats any it said no to.
-      if (!doubted || (doubted.confirmed === 'doubt' && best.confirmed !== 'doubt')) doubted = { ...best, tree: await save() };
-      // Improving the same change tends to go in circles, so look for a better cause first.
+      if (!doubted || best.lacks || (doubted.confirmed === 'doubt' && best.confirmed !== 'doubt')) doubted = { ...best, tree: await save() };
+      // Right place, but not finished: the same change is completed, with the whole function open to it.
+      if (go === 1 && best.lacks) {
+        log('note', `This is the right place, but the fix is not complete. Still missing: ${clip(best.lacks, 400)}`);
+        bug.wide = true; stage('solve');
+        feedback = `\n\nA first attempt is already in this code. It is in the right place, but it is not complete. Keep what it does and add what is missing:\n${clip(best.lacks, 900)}`; continue;
+      }
+      // Otherwise improving the same change tends to go in circles, so look for a better cause first.
       ruledOut.set(bug.key || bug.file, `a change here did not resolve the issue: ${clip(best.why, 200)}`);
       const next = go === 1 && other && left() > 14 ? await other() : null;
       if (next) { log('note', 'Trying a different piece of code.'); await reset(); return attempt(next); }

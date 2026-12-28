@@ -70,26 +70,58 @@ function around(src, line) {
   return { name: own?.name, start: from, end: to, note: own ? `part of ${own.name}, which is lines ${own.start}-${own.end}` : 'outside any function' };
 }
 
+// Code that belongs to no small function: the body of a big component or class between the functions in it, its
+// markup, and settings at the top of a file. Without these a bug in there could never be chosen.
+const holds = (src, p) => p.end - p.start > 25 && src.pieces.some((o) => o !== p && o.start > p.start && o.end <= p.end);
+const PLAIN = /^\s*($|import\b|from\b|export \* |\/\/|#|\*|\/\*|[)}\]];?\s*$|package\b|use(d)? )/; // imports and comments alone are never the bug
+function loose(src) {
+  const own = new Array(src.lines.length + 2).fill(false), out = []; let a = 0;
+  for (const p of src.pieces) if (p.end - p.start < LONG && !holds(src, p)) own.fill(true, p.start, p.end + 1);
+  const close = (b) => { if (a && b > a && !src.lines.slice(a - 1, b - 1).every((l) => PLAIN.test(l))) out.push({ name: '', start: a, def: a, end: b - 1, loose: true }); a = 0; };
+  for (let i = 1; i <= src.lines.length; i++) {
+    if (own[i]) { close(i); continue; }
+    if (!src.lines[i - 1].trim() && (!a || i - a > 5)) { close(i); continue; } // blank lines part them, unless that leaves crumbs
+    if (a && i - a >= 20) close(i);
+    if (!a) a = i;
+  }
+  close(src.lines.length + 1);
+  return out;
+}
+// Words the report quotes exactly: names, messages, labels. A line that has one of them says more than any other match.
+export function quoted(text) {
+  const out = new Set();
+  for (const m of text.replace(/```[^]*?```/g, ' ').matchAll(/`([^`\n]{3,80})`|"([^"\n]{4,80})"|“([^”\n]{4,80})”|„([^“”\n]{4,80})[“”]|\b([a-z]+[A-Z]\w*|[A-Z][a-z]+[A-Z]\w*|[a-z]+_\w+)\b/g)) {
+    const w = (m[1] || m[2] || m[3] || m[4] || m[5]).trim().replace(/\(.*\)$|[.,;:]+$/g, '');
+    if (w.length > 2 && !/^[\w./-]+\.\w{1,5}$/.test(w)) { out.add(w); if (/^[\w$]+(\.[\w$]+)+$/.test(w)) out.add(w.split('.').at(-1)); }
+  }
+  return [...out].slice(0, 40);
+}
+
+const SAID = 2;
 // The functions in these files that best match the issue, best first.
 // `hits` come from locate(): a function in a file that matches well counts for more.
 export function rank(repo, hits, title, body, extra = [], top = 24) {
-  const { q, paths } = query(title, body, extra), cache = new Map(), docs = [], df = new Map(), best = Math.max(1, ...hits.map((h) => h.score || 0));
+  const { q, paths } = query(title, body, extra), cache = new Map(), docs = [], df = new Map(), best = Math.max(1, ...hits.map((h) => h.score || 0)), said = quoted(`${title}\n${body}`);
   for (const { file: f, score = 0 } of hits) {
     const src = CODE.test(f) ? load(repo, f, cache) : null; if (!src) continue;
-    for (const p of src.pieces) {
-      // A class or module holding other functions is judged by those functions.
-      if (p.end - p.start > 25 && src.pieces.some((o) => o !== p && o.start > p.start && o.end <= p.end)) continue;
-      const list = words(src.lines.slice(p.start - 1, p.end).join('\n').slice(0, 12000)), tf = new Map(), name = new Set(words(p.name));
+    for (const p of [...src.pieces, ...loose(src)]) {
+      // A class or module holding other functions is judged by those functions, and by what lies between them.
+      if (!p.loose && holds(src, p)) continue;
+      const text = src.lines.slice(p.start - 1, p.end).filter((l) => !p.loose || !PLAIN.test(l) || /^\s*(\/\/|#|\*|\/\*)/.test(l)).join('\n').slice(0, 12000), list = words(text), tf = new Map(), name = new Set(words(p.name));
       for (const w of list) if (q.has(w)) tf.set(w, (tf.get(w) || 0) + 1);
       for (const w of tf.keys()) df.set(w, (df.get(w) || 0) + 1);
-      docs.push({ file: f, weight: 0.3 + 0.7 * score / best, line: p.def, p, tf, n: list.length, name });
+      docs.push({ file: f, weight: 0.3 + 0.7 * score / best, line: p.def, p, tf, n: list.length, name, said: said.filter((w) => text.includes(w)), lines: src.lines });
     }
   }
   const mean = docs.reduce((s, d) => s + d.n, 0) / (docs.length || 1), idf = (w) => Math.log(1 + (docs.length - (df.get(w) || 0) + 0.5) / ((df.get(w) || 0) + 0.5));
   for (const d of docs) {
     d.score = 0;
     for (const [w, c] of d.tf) d.score += q.get(w) * idf(w) * (c * 2.2) / (c + 1.2 * (0.5 + 0.5 * d.n / mean)) * (d.name.has(w) ? 1.6 : 1);
+    // The fewer places have what the report quotes, the more it means.
+    for (const w of d.said) { const n = docs.filter((o) => o.said.includes(w)).length; d.score += SAID * Math.log(1 + docs.length / n) * (d.p.name === w ? 1.5 : 1); }
     d.score *= d.weight;
+    // Between functions there is no name to open it at, so it opens at the line that matches best.
+    if (d.p.loose) { let top = 0; for (let i = d.p.start; i <= d.p.end; i++) { const l = d.lines[i - 1], v = PLAIN.test(l) ? 0 : words(l).reduce((t, w) => t + (q.get(w) || 0), 0) + 6 * d.said.filter((w) => l.includes(w)).length; if (v > top) { top = v; d.line = i; } } }
     if (paths.some((x) => x.line >= d.p.start && x.line <= d.p.end && (d.file === x.file || d.file.endsWith('/' + x.file) || x.file.endsWith('/' + d.file)))) d.score += 100;
   }
   return docs.filter((d) => d.score > 0).sort((a, b) => b.score - a.score).slice(0, top).map(({ file, line, score }) => ({ file, line, score }));
