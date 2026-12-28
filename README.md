@@ -32,6 +32,7 @@ The structure is strict on purpose:
 - **Multiple choice, not open questions.** Picking a number takes a few words, where exploring takes many steps.
 - **Limited thinking.** None while looking things up, and a capped amount before solving. If it runs over, Patchling keeps what the model worked out.
 - **No wandering.** Inspect has a small number of steps. Once the model names a cause it has to answer, and it is not sent code it already has. In Solve, the app refuses more look-ups after the fifth, and ends the step if the model keeps asking.
+- **Every place, one at a time.** When an issue names the lines that have to change, each of them is looked at and changed on its own. When the check says something is still missing, that is added too, up to four times.
 - **Fresh starts.** Each step is its own short conversation, so little memory is needed.
 
 The trade-off is that Patchling only does this one thing. It is not a general coding assistant, and a bug spread across many files can still be too much for a small model.

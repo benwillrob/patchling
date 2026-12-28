@@ -100,7 +100,8 @@ export function quoted(text) {
 const SAID = 2;
 // The functions in these files that best match the issue, best first.
 // `hits` come from locate(): a function in a file that matches well counts for more.
-export function rank(repo, hits, title, body, extra = [], top = 24) {
+// `deep` opens long functions at the line that matches best, and not at their first line.
+export function rank(repo, hits, title, body, extra = [], top = 24, deep = false) {
   const { q, paths } = query(title, body, extra), cache = new Map(), docs = [], df = new Map(), best = Math.max(1, ...hits.map((h) => h.score || 0)), said = quoted(`${title}\n${body}`);
   for (const { file: f, score = 0 } of hits) {
     const src = CODE.test(f) ? load(repo, f, cache) : null; if (!src) continue;
@@ -121,7 +122,7 @@ export function rank(repo, hits, title, body, extra = [], top = 24) {
     for (const w of d.said) { const n = docs.filter((o) => o.said.includes(w)).length; d.score += SAID * Math.log(1 + docs.length / n) * (d.p.name === w ? 1.5 : 1); }
     d.score *= d.weight;
     // Between functions there is no name to open it at, so it opens at the line that matches best.
-    if (d.p.loose) { let top = 0; for (let i = d.p.start; i <= d.p.end; i++) { const l = d.lines[i - 1], v = PLAIN.test(l) ? 0 : words(l).reduce((t, w) => t + (q.get(w) || 0), 0) + 6 * d.said.filter((w) => l.includes(w)).length; if (v > top) { top = v; d.line = i; } } }
+    if (d.p.loose || (deep && d.p.end - d.p.start >= 60)) { let top = 0; for (let i = d.p.start; i <= d.p.end; i++) { const l = d.lines[i - 1], v = PLAIN.test(l) ? 0 : words(l).reduce((t, w) => t + (q.get(w) || 0), 0) + 6 * d.said.filter((w) => l.includes(w)).length; if (v > top) { top = v; d.line = i; } } }
     if (paths.some((x) => x.line >= d.p.start && x.line <= d.p.end && (d.file === x.file || d.file.endsWith('/' + x.file) || x.file.endsWith('/' + d.file)))) d.score += 100;
   }
   return docs.filter((d) => d.score > 0).sort((a, b) => b.score - a.score).slice(0, top).map(({ file, line, score }) => ({ file, line, score }));

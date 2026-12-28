@@ -43,7 +43,9 @@ ${body}
   const same = process.getBuiltinModule('node:util').isDeepStrictEqual, show = (v) => process.getBuiltinModule('node:util').inspect(v, { depth: 4, breakLength: 200 }).slice(0, 300);
   let asked = 0, wrong = 0;
   const end = (word, text) => { process.getBuiltinModule('node:fs').writeSync(1, '\\nPATCHLING ' + word + ' ' + text + '\\n'); process.exit(0); };
-  const expect = (actual, correct) => { asked++; if (!same(actual, correct) && wrong++ < 4) process.getBuiltinModule('node:fs').writeSync(1, '\\nPATCHLING BUG ' + JSON.stringify('expected ' + show(correct) + ', got ' + show(actual)) + '\\n'); };
+  // A pattern is tried on the text. Compared as a value it would never be right.
+  const fits = (actual, correct) => (correct instanceof RegExp && !(actual instanceof RegExp) ? new RegExp(correct.source, correct.flags.replace(/[gy]/g, '')).test(String(actual)) : same(actual, correct));
+  const expect = (actual, correct) => { asked++; if (!fits(actual, correct) && wrong++ < 4) process.getBuiltinModule('node:fs').writeSync(1, '\\nPATCHLING BUG ' + JSON.stringify('expected ' + show(correct) + ', got ' + show(actual)) + '\\n'); };
   patchlingCheck(expect).then(() => end(asked ? 'FINE' : 'ERROR', asked ? '' : 'expect was never reached'), (e) => end('ERROR', String(e && e.stack || e).slice(0, 900)));
 }
 `;
@@ -62,7 +64,8 @@ def _patchling_run():
         sys.stdout.write("\\nPATCHLING " + word + " " + text + "\\n"); sys.stdout.flush(); os._exit(0)
     def expect(actual, correct=True):
         asked.append(1)
-        if actual != correct and len(wrong) < 4:
+        fits = bool(correct.search(str(actual))) if type(correct).__name__ == 'Pattern' and type(actual).__name__ != 'Pattern' else actual == correct
+        if not fits and len(wrong) < 4:
             wrong.append(1)
             sys.stdout.write("\\nPATCHLING BUG " + json.dumps("expected " + repr(correct)[:300] + ", got " + repr(actual)[:300]) + "\\n"); sys.stdout.flush()
     try:

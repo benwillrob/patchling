@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -82,4 +82,24 @@ test('words that a page shows are not taken for made-up names', () => {
   for (const ok of ['<p>user-added (local)</p>', '<p>Pick the item(s) you added. Then go on.</p>', "<p>Don't use removed(old) ones, it's gone.</p>", '<b>{count}</b> <p>{n} added(s)</p>', '<button onClick={() => go(n)} className="a">\n  Add (e.g. one)\n</button>', '<p>See https://x.org/added(1)</p>', "{/* user-added (local) */}"]) assert.deepEqual(madeUp('a.tsx', ok, page), [], ok);
   for (const bad of ['<p>{invented(n)}</p>', '<button onClick={() => invented(n)}>Go (now)</button>', '<li>added (x)</li>\n{invented.map((i) => i.a)}', "if (n > invented(count)) { go('a'); }", "const a = 'x', b = invented(n);", 'const [a] = useState<string>(n);\ninvented(a)']) assert.deepEqual(madeUp('a.tsx', bad, page + ' useState string map'), ['invented'], bad);
   assert.deepEqual(madeUp('a.ts', 'const a = <string>invented(n);', page), ['invented']);
+});
+test('loose ends a model leaves out are put back', () => {
+  const old = ['      </h3>', '      <button onClick={add}>', '        + Add', '      </button>', '    </div>', '    <div className="list">', '      {items.map((x) => (', "        <b key={x.id}>{x.source === 'user' && 'mine'}</b>", '      ))}', '      <i>1</i>', '      <i>2</i>', '      <i>3</i>'], piece = { file: 'a.tsx', name: '', start: 1, end: 12, code: old.join('\n') };
+  const say = (lines) => parseRewrite(`PROBLEM: a\nCHANGE: b\n\`\`\`tsx\n${lines.join('\n')}\n\`\`\``, piece), good = old.map((l) => l.replace("'user'", "'local'"));
+  assert.equal(say(good).code, good.join('\n')); assert.equal(say(good.slice(5)).code, good.join('\n')); // the start left out
+  assert.equal(say(good.slice(5).map((l) => `  ${l}`)).code, good.join('\n')); // and moved sideways
+  assert.match(say(good.filter((l) => !/<b/.test(l) && !/\)\)/.test(l))).error, /brackets no longer match/);
+  // An answer that ends in a bracket says nothing about what came after it, so nothing is added.
+  const tail = { file: 'a.js', name: '', start: 1, end: 5, code: 'const a = 1;\nif (a) {\n  go(a);\n}\nreturn a - 1;' }, ends = 'const a = 1;\nif (a) {\n  go(a);\n  return a + 1;\n}';
+  assert.equal(parseRewrite(`\`\`\`js\n${ends}\n\`\`\``, tail).code, ends);
+  const doc = '/**\n * Adds.\n */\nfunction add(a) {\n  return a - 1;\n}'; assert.equal(parseRewrite('```js\nfunction add(a) {\n  return a + 1;\n}\n```', { file: 'a.js', name: 'add', start: 1, end: 6, code: doc }).code, doc.replace('-', '+'));
+});
+test('code is parsed with whatever parser the project has', () => {
+  const repo = path.join(WORK, 'parsers'), has = (n, text) => { const d = path.join(repo, 'node_modules', n); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'package.json'), `{"name":"${n}","main":"i.js"}`); fs.writeFileSync(path.join(d, 'i.js'), text); };
+  fs.mkdirSync(repo, { recursive: true }); fs.writeFileSync(path.join(repo, 'a.tsx'), 'good'); fs.writeFileSync(path.join(repo, 'b.tsx'), 'bad');
+  const ok = (f) => { try { execSync(syntaxCheck(f), { cwd: repo, stdio: 'pipe' }); return true; } catch (e) { return String(e.stderr).trim(); } };
+  assert.equal(ok('b.tsx'), true); // nothing to parse it with
+  has('typescript', 'module.exports = {};'); has('@babel/parser', "exports.parse = (t) => { if (t === 'bad') throw new Error('Unexpected token (1:1)'); };"); assert.equal(ok('a.tsx'), true); assert.equal(ok('b.tsx'), 'Unexpected token (1:1)');
+  has('esbuild', "exports.transformSync = (t) => { if (t === 'bad') throw Object.assign(new Error('x'), { errors: [{ text: 'No closing tag', location: { line: 3 } }] }); };"); assert.equal(ok('a.tsx'), true); assert.equal(ok('b.tsx'), 'No closing tag at line 3');
+  fs.rmSync(repo, { recursive: true });
 });

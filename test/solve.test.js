@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { HOME, WORK, settings } from '../src/config.js';
 import { solve } from '../src/agent.js';
 import { unload } from '../src/model.js';
+import { useKey, forgetKey } from '../src/second.js';
 
 const bin = path.join(HOME, 'bin'); fs.mkdirSync(bin, { recursive: true });
 fs.writeFileSync(path.join(bin, 'fake.gguf'), 'x');
@@ -134,4 +135,47 @@ test('a test that crashes does not count against the fix, a wrong result does', 
   assert.match(log, /could not run properly, which says nothing about the fix/); assert.notEqual(crash.res.confirmed, 'against'); assert.notEqual(crash.res.confirmed, 'doubt', log);
   const wrong = await run('disagrees', [...ONE, { sys: 'You write one short test', say: "```js\ntest('saves', () => { reset(); assert.equal(1, 2); });\n```" }], STORE, undefined, TESTED);
   assert.match(wrong.log.join('\n'), /ran and got a wrong result with the fixed code/);
+});
+// Five places with the same fault, as in a report that lists them.
+const FIVE = ['one', 'two', 'three', 'four', 'five'].map((n) => `export function ${n}(on) {\n  const kind = '${n}';\n  const state = on ? 'active' : '';\n  return kind + state;\n}\n`).join('\n');
+const fixed = (r) => ['one', 'two', 'three', 'four', 'five'].filter((n) => new RegExp(`kind = '${n}';\\n  const state = on \\? 'pressed'`).test(r.code));
+const change = (n) => ({ sys: 'You fix one bug by rewriting', has: `\`\`\`\nexport function ${n}(`, say: `PROBLEM: x\nCHANGE: Says pressed in ${n}.\n\`\`\`js\nexport function ${n}(on) {\n  const kind = '${n}';\n  const state = on ? 'pressed' : '';\n  return kind + state;\n}\n\`\`\`` });
+const look = [{ sys: 'You write a few lines', say: 'CANNOT: not here.' }, { sys: 'You check one piece of code', say: 'It says active.\nYES' }], allFive = ['one', 'two', 'three', 'four', 'five'].map(change);
+test('every line the report names gets its change, except where nothing is wrong', async () => {
+  const r = await run('named', [...look, { sys: 'You find the piece', say: 'PICK two' }, ...allFive, { sys: 'You check whether one more place', has: "const kind = 'four'", say: 'It is only an example.\nNO, it is right already.' }, { sys: 'You check whether one more place', say: "It says active.\nYES const state = on ? 'active' : '';" },
+    { sys: 'You check whether a code change', say: 'ASKED: Say pressed.\nDOES: Says pressed.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }], FIVE, { title: 'Buttons say active and not pressed', body: 'These say active: `store.js:3`, `:9`, `:15`, `:21` and `:27`.' });
+  assert.deepEqual(fixed(r), ['one', 'two', 'three', 'five'], r.log.join('\n')); assert.equal(r.res.confirmed, 'review'); assert.match(r.res.changes, /in two\..*in one\..*in three\..*in five\./);
+});
+test('a fix is added to until nothing is missing', async () => {
+  const lacks = (n) => ({ sys: 'You check whether a code change', once: true, say: `ASKED: Say pressed.\nDOES: Says pressed in some.\nVERDICT: PARTLY\nMISSING: The function ${n} in store.js still says active.` });
+  const r = await run('until', [...look, { sys: 'You find the pieces', has: 'The function two', say: 'PICK two' }, { sys: 'You find the pieces', has: 'The function three', say: 'PICK three' }, { sys: 'You find the pieces', has: 'The function five', say: 'PICK five' }, { sys: 'You find the piece', say: 'PICK one' }, ...allFive,
+    lacks('two'), lacks('three'), lacks('five'), { sys: 'You check whether a code change', say: 'ASKED: Say pressed.\nDOES: Says pressed.\nVERDICT: YES' }, { sys: 'You check whether a bug fix is finished', say: 'DONE' }], FIVE, { title: 'Buttons say active and not pressed', body: 'They should say pressed.' });
+  assert.deepEqual(fixed(r), ['one', 'two', 'three', 'five'], r.log.join('\n')); assert.equal(r.res.confirmed, 'review');
+});
+test('a place where no change works leaves the rest of the fix alone', async () => {
+  const r = await run('spoiled', [...look, { sys: 'You find the piece', say: 'PICK one' }, change('one'), { sys: 'You fix one bug by rewriting', say: 'I cannot.' }, { sys: 'You check whether one more place', say: "It says active.\nYES const state = on ? 'active' : '';" },
+    { sys: 'You check whether a code change', say: 'ASKED: Say pressed.\nDOES: Says pressed in one.\nVERDICT: PARTLY\nMISSING: The function two still says active.' }], FIVE, { title: 'Buttons say active and not pressed', body: 'These say active: `store.js:3` and `:9`.' });
+  assert.deepEqual(fixed(r), ['one'], r.log.join('\n')); assert.notEqual(r.res.confirmed, 'review');
+});
+test('what Claude says is missing is added, also when the first place works', async () => {
+  const real = globalThis.fetch, says = ['VERDICT: PARTLY\nMISSING: The functions two and three in store.js still say active.', 'VERDICT: YES']; let asked = 0;
+  globalThis.fetch = (url, o) => (String(url).startsWith('https://api.anthropic.com') ? Promise.resolve(Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: `ASKED: Say pressed.\nDOES: Says pressed.\n${says[Math.min(asked++, 1)]}` }] })) : real(url, o));
+  useKey('sk-ant-not-a-real-key-1');
+  try {
+    const r = await run('claude', [{ sys: 'You write a few lines', say: "```js\nexpect(one(true), 'onepressed');\n```" }, look[1], { sys: 'You find the pieces', say: '2, 3' }, { sys: 'You find the piece', say: 'PICK one' }, ...allFive], FIVE, { title: 'Buttons say active and not pressed', body: 'The functions one, two and three should say pressed.' });
+    assert.deepEqual(fixed(r), ['one', 'two', 'three'], r.log.join('\n')); assert.equal(r.res.confirmed, 'bug'); assert.equal(asked, 2);
+  } finally { forgetKey(); globalThis.fetch = real; }
+});
+test('a place that is only named to explain the problem is left alone', async () => {
+  const issue = { title: 'Buttons say active and not pressed', body: 'Change `store.js:3`. The cause is in `store.js:9` and `:15`.' }, yes = { sys: 'You check whether a code change', say: 'ASKED: Say pressed.\nDOES: Says pressed.\nVERDICT: YES' }, done = { sys: 'You check whether a bug fix is finished', say: 'DONE' };
+  const same = { sys: 'You fix one bug by rewriting', has: '```\nexport function three(', say: `PROBLEM: x\nCHANGE: y\n\`\`\`js\n${FIVE.split('\n\n')[2].trim()}\n\`\`\`` };
+  // A yes without a line of that code, and a piece that comes back unchanged.
+  const r = await run('explained', [...look, { sys: 'You find the piece', say: 'PICK one' }, same, ...allFive, { sys: 'You check whether one more place', has: "const kind = 'three'", say: "It says active.\nYES const state = on ? 'active' : '';" }, { sys: 'You check whether one more place', say: 'The page still says active.\nYES it is wrong' }, yes, done], FIVE, issue), log = r.log.join('\n');
+  assert.deepEqual(fixed(r), ['one'], log); assert.match(log, /Left alone: what it wants to change is not in this code/); assert.match(log, /leaves this code as it is/); assert.equal(r.res.confirmed, 'review');
+});
+test('proof for one place does not confirm the others that the report names', async () => {
+  const shows = { sys: 'You write a few lines', say: "```js\nexpect(one(true), 'onepressed');\n```" }, no = { sys: 'You check whether one more place', say: 'It looks fine.\nNO, it is right.' }, issue = { title: 'Buttons say active and not pressed', body: 'These say active: `store.js:3` and `:9`.' };
+  const plan = [shows, look[1], { sys: 'You find the pieces', say: '2' }, { sys: 'You find the piece', say: 'PICK one' }, ...allFive, no], half = { sys: 'You check whether a code change', once: true, say: 'ASKED: Say pressed.\nDOES: Says pressed in one.\nVERDICT: PARTLY\nMISSING: The function two at store.js:9 still says active.' }, yes = { sys: 'You check whether a code change', say: 'ASKED: Say pressed.\nDOES: Says pressed.\nVERDICT: YES' };
+  const r = await run('proven', [...plan, half, yes], FIVE, issue); assert.deepEqual(fixed(r), ['one', 'two'], r.log.join('\n')); assert.equal(r.res.confirmed, 'bug');
+  const all = await run('enough', [...plan, yes], FIVE, issue); assert.deepEqual(fixed(all), ['one'], all.log.join('\n')); assert.equal(all.res.confirmed, 'bug');
 });
