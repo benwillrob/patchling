@@ -324,7 +324,8 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
           log('tool', `check: ${command}`);
           const t = await runSandboxed(dir, command, { timeout: 60000, signal });
           tests = t.code === 0 ? 'passed' : 'failed'; log(t.code === 0 ? 'result' : 'error', clip(t.out, 3000));
-          if (t.code !== 0) {
+          // Tests that failed before any change cannot judge this one, so a person sees it marked as failing.
+          if (t.code !== 0 && baseline !== 'failed') {
             if (++retries <= 3) return { retry: `Not finished: the test command fails (exit code ${t.code}). Fix it and call finish again.\n${clip(t.out)}` };
             return { fixed: false, reason: `The test command still fails after 3 retries (exit code ${t.code}).\n${clip(t.out)}` };
           }
