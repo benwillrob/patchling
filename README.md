@@ -22,7 +22,7 @@ Patchling does one job, fixing a GitHub issue, so it does not need that freedom.
 | **2. Locate** | Ranks every file and function against the issue, then shows the best eight | Answers a multiple choice question: which one is the cause? |
 | **3. Inspect** | Only if those picks were wrong: opens one suspect file at a time, function by function | Answers whether the cause is there |
 | **4. Solve** | Applies the edit, runs the tests, sends back what failed | Writes the smallest change that fixes the cause |
-| **5. Confirm** | Checks that a new test fails without the fix and passes with it | Reviews the change, only if there is no such test |
+| **5. Confirm** | Makes the reported bug happen before the fix and checks that it is gone after. Checks that a new test fails without the fix and passes with it | Writes the lines that show the bug. Reviews the change, only if neither check could run |
 
 If a pick turns out to be wrong, the model picks again without it. After three wrong picks Patchling takes the slower way and inspects whole suspects, and then makes a new guess that knows what was ruled out. Fixes that are not confirmed always wait for you.
 

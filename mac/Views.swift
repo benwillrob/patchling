@@ -298,6 +298,7 @@ struct JobView: View {
     @ViewBuilder func confirmed(_ job: Job) -> some View {
         switch job.confirmed {
         case "test": Label("Confirmed: a new test fails without this fix", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+        case "bug": Label("Confirmed: the bug happened before this fix and no longer does", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
         case "review": Label("The model judged that this resolves the issue. No test proves it", systemImage: "checkmark.seal").foregroundStyle(.secondary)
         case "doubt": Label("A second look doubts that this resolves the issue", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         case "unsure": Label("Not confirmed that this resolves the issue", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)

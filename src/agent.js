@@ -1,11 +1,14 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { createWorker } from './worker.js';
 import { secondReady, secondOpinion } from './second.js';
+import { REPRO, canTry, parseRepro, prepare, isolate, readRun } from './repro.js';
 import { definitions, clip } from './tools.js';
 import { runSandboxed } from './sandbox.js';
 import { locate, describe, TEST } from './locate.js';
 import { settings } from './config.js';
 import { choices, rank, show } from './pieces.js';
+import { surroundings } from './context.js';
 import { pieceAt, parseRewrite, apply, syntaxCheck, changeText, failures, madeUp } from './rewrite.js';
 import { tokensIn } from './memory.js';
 import { testFileFor, sample, parseTest, append } from './prove.js';
@@ -226,8 +229,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     if (disowned(bug.reason)) { log('note', 'It says itself that this is not the cause, so it chooses again.'); return { ok: false, why: bug.reason }; }
     const piece = pieceAt(repo, bug.file, bug.line); if (!piece) return { ok: false, why: 'It could not be read.' };
     stage('inspect'); log('tool', `check: ${piece.file}:${piece.start}-${piece.end}${piece.name ? ` ${piece.name}` : ''}`);
-    let text = piece.code; try { text = show(repo, files, { path: bug.file, line: bug.line }, { max: 5000 }).split(/\n\nFunctions in this file:/)[0]; } catch {}
-    const c = parseCheck(await ask(CHECK, `${report}\n\nThe code:\n${text}`, 180), piece.code);
+    const c = parseCheck(await ask(CHECK, `${report}\n\nThe code:\n== ${piece.file}:${piece.start}-${piece.end} ${piece.name || ''}\n${piece.code}\n\nWhat is around it, for reference only:\n${surroundings(repo, files, bug)}`, 180), piece.code);
     log('say', c.ok ? `This is the code to change${c.sure ? `, at line ${piece.start + c.offset}` : ''}. ${c.why}` : `This is not the code to change. ${c.why}`);
     return { ...c, line: c.sure ? piece.start + c.offset : bug.line };
   }
@@ -284,9 +286,9 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     for (let go = 1; go <= 3; go++) {
       const piece = pieceAt(repo, bug.file, bug.line); if (!piece) return null;
       const where = `${piece.file}:${piece.start}-${piece.end}${piece.name ? ` ${piece.name}` : ''}`;
-      let near = ''; try { near = show(repo, files, { path: bug.file, line: bug.line }, { max: 5000 }).split(/\n\n(?=== |Called from:|Functions in this file:)/).slice(1).filter((p) => !p.startsWith('Functions in')).join('\n\n'); } catch {}
+      const near = surroundings(repo, files, bug);
       log('tool', `rewrite: ${where}`);
-      const a = parseRewrite(await ask(REWRITE, `${report}\n\nCause: ${bug.reason}${near ? `\n\nFor reference only, do not write these again:\n${near}` : ''}\n\nRewrite this piece of ${piece.file}:\n\`\`\`\n${piece.code}\n\`\`\`${note}`, Math.round(tokensIn(piece.code) * 1.6) + 1200, { full: true }), piece);
+      const a = parseRewrite(await ask(REWRITE, `${report}\n\nCause: ${bug.reason}${near ? `\n\nWhat is around it. You can read this but not change it, so do not write it again:\n${near}` : ''}\n\nRewrite this piece of ${piece.file}:\n\`\`\`\n${piece.code}\n\`\`\`${note}`, Math.round(tokensIn(piece.code) * 1.6) + 1200, { full: true }), piece);
       if (a.error) { log('error', a.error); note = `\n\nYour last answer could not be used. ${a.error}`; continue; }
       const odd = madeUp(piece.file, a.code, fs.readFileSync(`${repo}/${piece.file}`, 'utf8'));
       if (odd.length) { const why = `${odd.slice(0, 3).join(', ')} ${odd.length > 1 ? 'do' : 'does'} not exist in ${piece.file}.`; log('error', why); note = `\n\nYour last answer was:\n\`\`\`\n${clip(a.code, 3000)}\n\`\`\`\n\nIt cannot work: ${why} Use only names that the piece already has.`; continue; }
@@ -300,7 +302,8 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
         const t = await runSandboxed(dir, command, { timeout: 60000, signal });
         tests = t.code === 0 ? 'passed' : 'failed'; log(t.code === 0 ? 'result' : 'error', t.code === 0 ? clip(t.out, 3000) : failures(t.out, 3000));
         // Tests that failed before any change cannot judge this one, so a person sees it marked as failing.
-        if (t.code !== 0 && baseline !== 'failed') { undo(); note = `${last}\n\nWith it these tests failed. Fix that, and still fix the issue:\n${failures(t.out)}`; continue; }
+        // A test can expect the faulty behaviour itself. After one more try, a change that stops the bug is kept, marked as failing.
+        if (t.code !== 0 && baseline !== 'failed' && !(go > 1 && bug.check && (await tryBug(bug)).state === 'fine')) { undo(); note = `${last}\n\nWith it these tests failed. Fix that, and still fix the issue:\n${failures(t.out)}`; continue; }
       }
       return { fixed: true, title: (a.change || issue.title).split(/(?<=[.!?])\s/)[0].replace(/[.]$/, '').slice(0, 90), problem: a.problem || bug.reason, changes: a.change || 'See the changed lines.' };
     }
@@ -342,6 +345,33 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     return { fixed: false, reason: 'It looked around without finding a change to make.' };
   }
 
+  // Makes the reported bug happen before anything is changed. Only a check that shows the bug on the old code counts:
+  // one that shows nothing, or does not run, is dropped and the fix is judged as it would be without it.
+  const said = `${issue.title}\n${issue.body || ''}\n${issue.comments || ''}`;
+  async function tryBug(bug) {
+    const place = path.join(fs.realpathSync(dir), 'tmp', 'try'), room = isolate(repo, place);
+    try { return readRun(await runSandboxed(dir, room.inside(prepare(place, bug.file, bug.check).command), { timeout: 10000, signal }), said); } finally { room.clean(); }
+  }
+  async function reproduce(bug) {
+    if (!canTry(bug.file)) return;
+    const code = `${show(repo, files, { path: bug.file, line: bug.line }, { max: 5000, related: false })}\n\nWhat is around it:\n${surroundings(repo, files, bug, { tests: true })}`;
+    let note = '';
+    for (let go = 1; go <= 2; go++) {
+      const r = parseRepro(await ask(REPRO(SAFE), `${report}\n\nFrom ${bug.file}:\n${code}${note}`, 500, { full: true }), bug.file, fs.readFileSync(`${repo}/${bug.file}`, 'utf8'));
+      if (r.cannot) { log('note', `The bug cannot be tried here: ${r.cannot}`); return; }
+      let why = r.error;
+      if (!why) {
+        log('tool', `make the bug happen: ${bug.file}`); bug.check = r.body;
+        const t = await tryBug(bug);
+        if (t.state === 'happens') { log('result', `${r.body}\n\nThe bug happens: ${t.said}`); return; }
+        why = t.state === 'fine' ? 'It does not show the bug: with the faulty code everything it expects is true.' : `It does not run: ${t.said.split('\n').filter((l) => !/^\s+at |node:internal/.test(l)).join('\n').slice(0, 400)}`;
+        bug.check = '';
+      }
+      log('error', why); note = `\n\nYour last answer could not be used. ${why}${r.body ? `\nIt was:\n\`\`\`\n${r.body}\n\`\`\`` : ''}`;
+    }
+    log('note', 'The bug could not be made to happen, so the fix is checked without it.');
+  }
+
   // Asks for a test of the fix and keeps it only when it fails without the fix and passes with it.
   async function prove(bug) {
     if (how === 'build' || tests !== 'passed' || !command || baseline === 'failed' || !bug?.file) return false;
@@ -363,15 +393,22 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   // The best proof is a test that fails without the fix. Otherwise a fresh look at the change against the issue.
   async function confirm(bug) {
     stage('confirm');
+    let gone = false;
+    if (bug.check) {
+      log('tool', `try the bug again: ${bug.file}`); const t = await tryBug(bug);
+      if (t.state === 'happens') { log('error', `The bug still happens: ${t.said}`); return { confirmed: 'doubt', why: `the bug still happens with this change: ${t.said}` }; }
+      gone = t.state === 'fine'; log('note', gone ? 'Confirmed: the bug happened before this change and no longer does.' : `The bug could not be tried again: ${clip(t.said, 300)}`);
+    }
     const proven = tests === 'passed' && ((await proves(command)) || (await prove(bug)));
     if (proven) log('note', 'Confirmed: the new test fails without the fix and passes with it.');
-    if (proven && !secondReady()) return { confirmed: 'test' };
+    const sure = proven ? 'test' : gone ? 'bug' : '';
+    if (sure && !secondReady()) return { confirmed: sure };
     const question = `${report}\n\nThe change:\n${clip(await diff(), 9000)}`; let answer = '';
     if (secondReady()) try { answer = await secondOpinion(CONFIRM, question, signal); log('note', 'Claude checked this fix.'); } catch (e) {
       if (signal.aborted) throw e;
       log('note', `Claude could not check this fix: ${e.name === 'TimeoutError' ? 'it took too long' : e.message}.`);
     }
-    if (proven && (!answer || parseVerdict(answer) !== 'NO')) return { confirmed: 'test' };
+    if (sure && (!answer || parseVerdict(answer) !== 'NO')) return { confirmed: sure };
     answer ||= await ask(CONFIRM, question, 220);
     const word = parseVerdict(answer);
     log('say', `Does it resolve the issue? ${word}. ${answer.replace(/\s*\n\s*/g, ' ').slice(0, 400) || 'No answer'}`);
@@ -383,12 +420,15 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   let doubted = null;
   async function attempt(bug, other) {
     let feedback = '', best = null;
-    await aim(bug);
+    await aim(bug); await reproduce(bug);
     for (let go = 1; go <= 2; go++) {
       const fix = await repair(bug, feedback);
       if (fix.outOfSteps) { if (best) break; if (doubted) { await reset(); return null; } throw new Error(`No fix after ${taken()} steps.`); }
       if (!fix.fixed) { if (!best) { ruledOut.set(bug.key || bug.file, fix.reason); await reset(); log('note', `That was not the cause. ${fix.reason}`); } break; }
       const c = await confirm(bug), broke = ['doubt', 'unsure'].includes(c.confirmed) ? '' : await runWhole();
+      // The bug is gone, but a test that passed now fails. Either that test expects the bug or the change breaks something else.
+      // Changing it to please the test can bring the bug back, so a person decides, with the failure shown.
+      if (broke && c.confirmed === 'bug') { log('note', 'The bug is gone, but another test fails now. That test may expect the old behaviour, so please check it.'); return { ...fix, ...c, tests, command, baseline, whole }; }
       best = { ...fix, ...(broke ? { confirmed: 'doubt', why: `other tests now fail: ${clip(broke, 300)}` } : c), tests, command, baseline, whole };
       if (!['doubt', 'unsure'].includes(best.confirmed)) return best;
       // Unsure means trying again too. The first fix it was unsure about beats any it said no to.

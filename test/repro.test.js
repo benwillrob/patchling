@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WORK } from '../src/config.js';
-import { canTry, parseRepro, prepare, readRun } from '../src/repro.js';
+import { canTry, parseRepro, prepare, isolate, readRun } from '../src/repro.js';
 
 const block = (s) => '```js\n' + s + '\n```';
 test('reads a check and refuses ones that show nothing', () => {
@@ -28,4 +28,18 @@ test('the bug happens with the old code and not with the new', () => {
   put('pkg/__init__.py', ''); put('pkg/two.py', 'TWO = 2\n'); put('pkg/one.py', 'from .two import TWO\n\ndef twice(n):\n    return n + TWO\n\nif __name__ == "__main__":\n    raise SystemExit(3)\n');
   r = run('pkg/one.py', 'value = twice(5)\nexpect(value, 10)'); assert.equal(r.state, 'happens'); assert.match(r.said, /expected 10, got 7/); assert.equal(run('pkg/one.py', 'expect(twice(2), 4)').state, 'fine'); assert.equal(run('pkg/one.py', 'expect(nope(2), 4)').state, 'broken');
   assert.deepEqual(fs.readdirSync(path.join(repo, 'src')).filter((f) => /patchling/.test(f)), []); fs.rmSync(repo, { recursive: true });
+});
+test('a try leaves nothing behind for the next one', () => {
+  const base = path.join(WORK, "it's a try"), repo = path.join(base, 'repo'), place = path.join(base, 'tmp', 'try'); fs.mkdirSync(path.join(repo, 'node_modules/two'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'node_modules/two/index.js'), 'module.exports = 2;'); fs.symlinkSync('store.py', path.join(repo, 'link.py'));
+  const py = (line) => `import json, os\nfrom pathlib import Path\n\nclass Store:\n    def __init__(self, path):\n        self.path = Path(path)\n        self.notes = json.loads(self.path.read_text()) if self.path.exists() else []\n\n    def add(self, tags=None):\n        ${line}\n        self.path.write_text(json.dumps(self.notes))\n`;
+  const run = (file, body) => { const room = isolate(repo, place), r = spawnSync('/bin/bash', ['-c', room.inside(prepare(place, file, body).command)], { cwd: repo, encoding: 'utf8' }); room.clean(); return readRun({ out: r.stdout + r.stderr }, ''); };
+  for (const where of ["'notes.json'", "os.path.expanduser('~/notes.json')", "os.environ['TMPDIR'] + 'notes.json'"]) {
+    const check = `store = Store(${where})\nstore.add()\nexpect(store.notes[0], ['all'])`;
+    fs.writeFileSync(path.join(repo, 'store.py'), py("self.notes.append(['all', 'all'])")); assert.equal(run('store.py', check).state, 'happens', where);
+    fs.writeFileSync(path.join(repo, 'store.py'), py("self.notes.append(['all'])")); assert.equal(run('store.py', check).state, 'fine', where);
+  }
+  fs.writeFileSync(path.join(repo, 'a.cjs'), "const two = require('two');\nfunction get() { return two; }\n"); assert.equal(run('a.cjs', 'expect(get(), 2);').state, 'fine');
+  assert.deepEqual(fs.readdirSync(repo).sort(), ['a.cjs', 'link.py', 'node_modules', 'store.py']); assert.ok(!fs.existsSync(place) && fs.existsSync(path.join(repo, 'node_modules/two/index.js')));
+  fs.rmSync(base, { recursive: true });
 });

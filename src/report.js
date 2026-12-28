@@ -22,7 +22,7 @@ export function prBody(j) {
     : j.tests === 'failed' ? `**Patchling ran \`${ran}\` and it fails on this change.**${j.baseline === 'failed' ? ' It also failed before the change.' : ''}`
     : '**No tests were run.** This repository has no test command that Patchling could find.';
   const all = { long: ' Only the tests for this code were run, because the whole suite takes longer than a minute.', passed: ' The whole test suite passes too.', broken: ' The whole test suite fails with and without this change.' }[j.whole] || '';
-  const sure = { test: 'A new test fails without this change and passes with it, so the fix is confirmed.', review: 'The model compared the change with the issue and judged that it resolves it. No test proves this.', doubt: '**A second look was not convinced that this resolves the issue.** Please check it closely.' }[j.confirmed] || 'Whether this resolves the issue has not been confirmed.';
+  const sure = { test: 'A new test fails without this change and passes with it, so the fix is confirmed.', bug: 'Patchling made the reported bug happen with the old code, and it no longer happens with this change. No test for it was added.', review: 'The model compared the change with the issue and judged that it resolves it. No test proves this.', doubt: '**A second look was not convinced that this resolves the issue.** Please check it closely.' }[j.confirmed] || 'Whether this resolves the issue has not been confirmed.';
   return [`Fixes #${j.number}`, '## What was wrong', quiet(j.problem) || quiet(j.summary) || 'Not described.', '## What changed', quiet(j.changes), list.join('\n'), '## How it was checked', checked + all, sure,
     `---\n_Written by a local model with Patchling${j.auto ? ' and opened automatically' : ''}. Please review before merging._`].filter(Boolean).join('\n\n') + '\n';
 }
@@ -55,7 +55,7 @@ export function holdReason(j) {
   if (j.check === 'build') return 'this project has no tests, so only the build was checked';
   // The model's own opinion is not enough to post on someone else's project: small models approve wrong fixes.
   if (j.foreign && j.confirmed !== 'test') return 'no new test proves the fix, and this is someone else\'s project';
-  if (!['test', 'review'].includes(j.confirmed)) return 'it is not confirmed that this resolves the issue';
+  if (!['test', 'bug', 'review'].includes(j.confirmed)) return 'it is not confirmed that this resolves the issue';
   if ((j.files || []).some((f) => f.startsWith('.github/'))) return 'it changes GitHub automation';
   if ((j.diff || '').length > 200000) return 'the change is very large';
   return '';

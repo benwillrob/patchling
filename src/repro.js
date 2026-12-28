@@ -75,6 +75,26 @@ _patchling_run()
 `;
 };
 
+// A throwaway copy of the project to try the bug in. Code under test may save files, and the next try would read
+// them back and see the old bug, or they would end up in the pull request. Installed packages are linked, not copied.
+const LINKED = new Set(['node_modules', '.venv', 'venv']), LEFT_OUT = new Set(['.git', 'target', '.build', 'DerivedData']);
+export function isolate(repo, room) {
+  fs.rmSync(room, { recursive: true, force: true });
+  const copy = (from, to) => {
+    fs.mkdirSync(to, { recursive: true });
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      const a = path.join(from, e.name), b = path.join(to, e.name);
+      if (LEFT_OUT.has(e.name)) continue;
+      if (LINKED.has(e.name)) fs.symlinkSync(a, b);
+      else if (e.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(a), b);
+      else if (e.isDirectory()) copy(a, b);
+      else if (e.isFile()) fs.copyFileSync(a, b, fs.constants.COPYFILE_FICLONE);
+    }
+  };
+  copy(repo, room); fs.mkdirSync(path.join(room, '.patchling-home'), { recursive: true });
+  return { inside: (command) => `cd ${q(room)} && export HOME="$PWD/.patchling-home" TMPDIR="$PWD/.patchling-home/" && ${command}`, clean: () => fs.rmSync(room, { recursive: true, force: true }) };
+}
+
 // Writes the copy with the check at its end. Gives the command that runs it and a way to clean up.
 export function prepare(repo, file, body, python = 'python3') {
   const dir = path.dirname(file), ext = path.extname(file), py = PY.test(file), base = path.basename(file, ext).replace(/[^\w]/g, '_');
