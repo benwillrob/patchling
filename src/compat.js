@@ -2,15 +2,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { settings } from './config.js';
+import { settings, maxMemoryGB, politeGB } from './config.js';
+import { smallestGB, comfortableGB, contextFor, freeGB } from './memory.js';
+import { measured } from './measured.js';
 import { installed } from './models.js';
+import { CATALOG, quicker } from './suggest.js';
+import { result } from './bench.js';
 
 // Judges models from their files alone. Nothing is loaded, so this takes a moment, not minutes.
 
 // Memory bandwidth in GB/s is what limits how fast a model writes on Apple silicon.
 const BANDWIDTH = { M1: 68, M2: 100, M3: 100, M4: 120, M5: 153, 'M1 Pro': 200, 'M2 Pro': 200, 'M3 Pro': 150, 'M4 Pro': 273, 'M1 Max': 400, 'M2 Max': 400, 'M3 Max': 300, 'M4 Max': 410, 'M1 Ultra': 800, 'M2 Ultra': 800, 'M3 Ultra': 800 };
 const chip = os.cpus()[0].model.replace('Apple ', '');
-const bandwidth = BANDWIDTH[chip] || 100;
+// A chip newer than this list gets a careful guess for its class.
+const bandwidth = BANDWIDTH[chip] || (/Ultra/.test(chip) ? 800 : /Max/.test(chip) ? 400 : /Pro/.test(chip) ? 200 : 100);
 
 // Checked against real runs on an M3: Ornith 9B 12 tokens/s, gpt-oss 20B 22, qwen3-coder 30B 26.
 // Mixture-of-experts models only read a slice of their weights for each token.
@@ -19,7 +24,13 @@ export function writeSpeed(bytes, experts = 0, used = 0, bw = bandwidth) {
   return (bw * 0.62) / ((bytes / 1e9) * share);
 }
 // A typical small fix reads about 5,300 tokens and writes 2,800; reading runs about 10 times faster.
-export const minutesPerFix = (speed) => (5300 / (speed * 10) + 2800 / speed) / 60;
+export const minutesPerFix = (write, read = write * 10) => (5300 / read + 2800 / write) / 60;
+
+// How much faster or slower this Mac is than the estimates, from the models it has really run.
+export function correction(pairs) {
+  const r = pairs.map(([real, guess]) => real / guess).sort((a, b) => a - b);
+  return r.length ? Math.min(3, Math.max(0.3, r[r.length >> 1])) : 1;
+}
 
 // Minimal GGUF header reader: settings first, then tensor names.
 export function readGGUF(file) {
@@ -52,10 +63,13 @@ export function readGGUF(file) {
     return { arch, images, context: g('context_length'), experts: g('expert_count'), used: g('expert_used_count'), tools: /tools/.test(meta['tokenizer.chat_template'] || '') };
   } finally { fs.closeSync(fd); }
 }
+// mlx-lm can only read tool calls written in a style it knows. Others load, but their calls are lost.
+const STYLES = /<minimax:tool_call>|<\|tool_call>|<start_function_call>|<longcat_tool_call>|<arg_key>|<\|tool_list_start\|>|<\|tool_call_start\|>|<tool_call>|<\|tool_calls_section_begin\|>|<function name="|\[TOOL_CALLS\]|<atem:function_calls>|tool_parser_type/;
+export const readable = (template) => STYLES.test(template);
 function readMLX(dir) {
   const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } };
-  const c = JSON.parse(read('config.json')), t = { ...c, ...c.text_config };
-  return { arch: c.model_type, context: t.max_position_embeddings, experts: t.num_experts || t.num_local_experts || t.n_routed_experts, used: t.num_experts_per_tok, tools: /tools/.test(read('chat_template.jinja') + read('tokenizer_config.json')) };
+  const c = JSON.parse(read('config.json')), t = { ...c, ...c.text_config }, chat = read('chat_template.jinja') + read('tokenizer_config.json');
+  return { arch: c.model_type, context: t.max_position_embeddings, experts: t.num_experts || t.num_local_experts || t.n_routed_experts, used: t.num_experts_per_tok, tools: /tools/.test(chat), unreadable: !readable(chat) };
 }
 
 // Which model families the installed runners know, read from the runners themselves.
@@ -81,27 +95,53 @@ function facts(m) {
   return cache.get(key);
 }
 
-export function judge(m, f, { limitGB, contextTokens, runner }) {
+export function judge(m, f, { limitGB, contextTokens, runner, real, overheadGB, factor = 1 }) {
   if (m.problem) return { fit: 'no', reason: m.problem };
   if (!(m.format === 'GGUF' ? runner.llama : runner.mlx)) return { fit: 'no', reason: `Needs ${m.format === 'GGUF' ? 'llama.cpp' : 'mlx-lm'}, which is not installed` };
   if (!runner.knows(m.format, f.arch)) return { fit: 'no', reason: `Your ${m.format === 'GGUF' ? 'llama.cpp' : 'mlx-lm'} does not support this model type (${f.arch})` };
   if (f.images) return { fit: 'no', reason: 'Packaged with image parts that only Ollama can load' };
   if (!f.tools) return { fit: 'no', reason: m.source === 'Ollama' ? 'Its tool setup is not in the model file, so it only works inside Ollama' : 'Cannot use tools, which fixing code needs' };
+  if (f.unreadable) return { fit: 'no', reason: 'mlx-lm cannot read its tool calls. A GGUF version may work' };
   if (f.context && f.context < contextTokens + 5000) return { fit: 'no', reason: 'Its memory for a conversation is too short' };
-  const speed = writeSpeed(m.sizeGB * 1024 ** 3, f.experts, f.used), minutes = minutesPerFix(speed), out = { speed, minutes };
-  if (m.needsGB > limitGB) return { ...out, fit: 'big', reason: `Needs about ${Math.ceil(m.needsGB)} GB, over your ${limitGB} GB limit` };
+  const speed = real?.write || writeSpeed(m.sizeGB * 1024 ** 3, f.experts, f.used) * factor, minutes = minutesPerFix(speed, real?.read);
+  const needsGB = smallestGB(m.sizeGB, overheadGB), out = { speed, minutes, measured: !!real, needsGB, comfortGB: Math.max(needsGB, comfortableGB(m.sizeGB, overheadGB)) };
+  if (needsGB > limitGB) return { ...out, fit: 'big', reason: `Needs at least ${needsGB} GB, over your ${limitGB} GB limit` };
   if (minutes > 15) return { ...out, fit: 'slow', reason: 'Would run, but slowly' };
   return { ...out, fit: 'good', reason: 'Good fit' };
 }
 
-// More weight data generally means a more capable model, so take the largest that fits comfortably.
-export const pick = (models) => models.filter((m) => m.fit === 'good').sort((a, b) => b.sizeGB - a.sizeGB)[0];
+// More weight data generally means a more capable model, so prefer the largest that this Mac runs well.
+// Suggests the model and the memory limit together, plus one step up for people who can spare more.
+export function recommend(models, { politeGB, maxGB, freeGB = Infinity, totalGB }) {
+  const usable = models.filter((m) => m.needsGB && m.minutes <= 15 && m.needsGB <= maxGB).sort((a, b) => b.sizeGB - a.sizeGB);
+  const best = usable.find((m) => m.comfortGB <= politeGB) || usable.find((m) => m.needsGB <= politeGB) || usable.at(-1);
+  if (!best) return null;
+  const limit = (m, most) => Math.min(maxGB, Math.max(m.needsGB, Math.min(m.comfortGB, Math.floor(most * 2) / 2)));
+  const memoryGB = limit(best, politeGB), up = usable.filter((m) => m.sizeGB > best.sizeGB * 1.15).at(-1);
+  const share = Math.round((memoryGB / totalGB) * 100);
+  return {
+    id: best.id, name: best.name, memoryGB,
+    reason: memoryGB > politeGB ? `The lightest model you have that can do this, but it takes ${share}% of this Mac's memory while working.` : `The largest model you have that runs well here in ${share}% of this Mac's memory.`,
+    now: freeGB - 2 < memoryGB ? 'Your Mac is short on memory right now. Fixes will run with shorter conversations until you close something.' : '',
+    up: up ? { id: up.id, name: up.name, memoryGB: limit(up, maxGB), minutes: up.minutes } : null,
+  };
+}
 
-export async function overview() {
+export async function overview({ usedGB = 0, limitGB = settings.memoryCapGB } = {}) {
   const runner = runners(), rank = { good: 0, slow: 1, big: 2, no: 3 };
-  const models = (await installed()).map((m) => {
+  const found = (await installed()).map((m) => {
     let f = {}; if (!m.problem) try { f = facts(m); } catch { m.problem = 'The model file could not be read'; }
-    return { ...m, ...judge(m, f, { limitGB: settings.memoryCapGB, contextTokens: settings.contextTokens, runner }) };
-  }).sort((a, b) => rank[a.fit] - rank[b.fit] || a.sizeGB - b.sizeGB);
-  return { chip: os.cpus()[0].model, memoryGB: Math.round(os.totalmem() / 1024 ** 3), models, best: pick(models)?.id || null };
+    // Figures from real fixes come first, then the benchmark, then an estimate.
+    const own = measured(m.id), b = result(m.id);
+    return { m, f, b, speed: own.speed || (b?.write ? { read: b.read, write: b.write } : null), overheadGB: own.overheadGB };
+  });
+  const factor = correction(found.filter((x) => x.speed).map((x) => [x.speed.write, writeSpeed(x.m.sizeGB * 1024 ** 3, x.f.experts, x.f.used)]));
+  const models = found.map(({ m, f, b, speed, overheadGB }) => ({ ...m, bench: b, ...judge(m, f, { limitGB, contextTokens: contextFor(m.sizeGB, limitGB, settings.maxContext), runner, real: speed, overheadGB, factor }) }))
+    .sort((a, b) => rank[a.fit] - rank[b.fit] || a.sizeGB - b.sizeGB);
+  const totalGB = Math.round(os.totalmem() / 1024 ** 3), pick = recommend(models, { politeGB, maxGB: maxMemoryGB, freeGB: freeGB() + usedGB, totalGB });
+  const reference = models.find((m) => m.id === pick?.id);
+  // The quickest model already here, when it clearly beats the recommended one.
+  const quick = models.filter((m) => m.speed && m.needsGB <= maxMemoryGB && reference && m.speed >= reference.speed * 1.4).sort((a, b) => b.speed - a.speed)[0];
+  const judged = CATALOG.map((m) => ({ ...m, ...judge(m, { arch: m.arch, experts: m.experts, used: m.used, tools: true }, { limitGB, contextTokens: 0, runner, factor }) }));
+  return { quick: quick ? { id: quick.id, name: quick.name, memoryGB: Math.min(maxMemoryGB, quick.comfortGB), minutes: quick.minutes } : null, quicker: quicker(judged, models, { maxGB: maxMemoryGB, reference }), chip: os.cpus()[0].model, memoryGB: totalGB, models, recommended: pick };
 }

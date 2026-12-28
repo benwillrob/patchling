@@ -23,14 +23,21 @@ const file = path.join(HOME, 'settings.json');
 const defaults = {
   model: '',            // path to an MLX model folder; empty = find Ornith 9B
   memoryCapGB: 8,       // the model process is stopped if it goes over this
-  contextTokens: 12000, // older tool output is trimmed past this
+  maxContext: 24000,    // longest conversation; the memory limit usually sets a lower one
   idleSeconds: 60,      // unload the model after this long with nothing to do
   maxSteps: 40,
   pluggedInOnly: false,
+  autoPR: false,        // open draft pull requests without asking, unless holdReason() objects
+  autoRandom: false,    // the same for fixes started with the random issue button, on public projects too
+  library: 'shared',    // solved problems: 'shared' (falls back to local), 'local' or 'off'
   watchMinutes: 10,
   label: 'patchling',
   repos: {},            // "owner/name": { watch, setup, test }
 };
+// Leave a third of the Mac for everything else.
+export const maxMemoryGB = Math.max(8, Math.floor((os.totalmem() / 1024 ** 3) * 2 / 3));
+// The most Patchling suggests for itself: it should feel like a background app.
+export const politeGB = (os.totalmem() / 1024 ** 3) * 0.4;
 export const settings = { ...defaults, ...readJSON(file, {}) };
 export const modelPath = () => settings.model || findModel();
 export function saveSettings(patch = {}) {

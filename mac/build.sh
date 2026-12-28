@@ -1,16 +1,18 @@
 #!/bin/sh
-# Builds Patchling.app next to the source. Needs the macOS 26 SDK or later for Liquid Glass.
+# Builds Patchling.app next to the source, or in the folder given as OUT. Needs the macOS 26 SDK or later for Liquid Glass.
 set -e
 cd "$(dirname "$0")/.."
 # The macOS 27 SDK's @State needs full Xcode; the 26 SDK builds with just the Command Line Tools.
 SDK=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.*.sdk 2>/dev/null | tail -1)
 [ -n "$SDK" ] || SDK=$(xcrun --show-sdk-path)
 export SDKROOT="$SDK"
+OUT=${OUT:-$(pwd)}
+VERSION=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' package.json | head -1)
 B=$(mktemp -d)
 trap 'rm -rf "$B"' EXIT
 A="$B/Patchling.app/Contents"
 mkdir -p "$A/MacOS" "$A/Resources/app"
-swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Store.swift mac/Views.swift mac/ModelsView.swift mac/HistoryView.swift mac/PatchlingApp.swift -o "$A/MacOS/Patchling"
+swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Store.swift mac/Views.swift mac/ModelsView.swift mac/HistoryView.swift mac/CloseAppsView.swift mac/HuggingFace.swift mac/Claude.swift mac/Stages.swift mac/Code.swift mac/PatchlingApp.swift -o "$A/MacOS/Patchling"
 swiftc mac/icon.swift -o "$B/icon" && "$B/icon" "$B/icon.iconset" && iconutil -c icns "$B/icon.iconset" -o "$A/Resources/AppIcon.icns"
 cp -R src package.json "$A/Resources/app/"
 cat > "$A/Info.plist" <<'P'
@@ -19,11 +21,12 @@ cat > "$A/Info.plist" <<'P'
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>Patchling</string><key>CFBundleIdentifier</key><string>local.patchling</string>
 <key>CFBundleExecutable</key><string>Patchling</string><key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1</string><key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleShortVersionString</key><string>0.0</string><key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string><key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 P
+plutil -replace CFBundleShortVersionString -string "${VERSION:-0.1}" "$A/Info.plist"
 codesign --force -s - "$B/Patchling.app"
-rm -rf Patchling.app && mv "$B/Patchling.app" Patchling.app
-echo "Built $(pwd)/Patchling.app"
+rm -rf "$OUT/Patchling.app" && mv "$B/Patchling.app" "$OUT/Patchling.app"
+echo "Built $OUT/Patchling.app"

@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { HOME } from './config.js';
 
 const GB = 1024 ** 3, H = os.homedir();
 const ls = (d) => { try { return fs.readdirSync(d).filter((f) => !f.startsWith('.')); } catch { return []; } };
 const size = (f) => { try { return fs.statSync(f).size; } catch { return 0; } };
-// Weights plus room for the conversation and buffers. Ornith 9B: 4.7 GB on disk, 6.8 GB measured.
-const needs = (bytes) => bytes / GB + 2.2;
-const entry = (name, source, format, file, bytes, problem) => ({ id: file, name, source, format, sizeGB: bytes / GB, needsGB: needs(bytes), problem: problem || null });
+const entry = (name, source, format, file, bytes, problem) => ({ id: file, name, source, format, sizeGB: bytes / GB, problem: problem || null });
 
 export function inspectFolder(dir, name, source) {
   const files = ls(dir), out = [];
@@ -52,6 +51,8 @@ export async function installed() {
     for (const s of ls(snaps)) out.push(...inspectFolder(path.join(snaps, s), name, 'Hugging Face'));
   }
   for (const org of ls(lm)) for (const m of ls(path.join(lm, org))) out.push(...inspectFolder(path.join(lm, org, m), m, 'LM Studio'));
+  const own = path.join(HOME, 'models');
+  for (const m of ls(own)) out.push(...inspectFolder(path.join(own, m), m, 'Patchling'));
   out.push(...(await ollama()));
   return out.sort((a, b) => !!a.problem - !!b.problem || a.sizeGB - b.sizeGB);
 }

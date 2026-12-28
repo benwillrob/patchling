@@ -1,24 +1,43 @@
 import SwiftUI
 
 struct Overview: Decodable {
-    struct Model: Decodable, Identifiable {
-        var id: String, name: String, source: String, format: String, sizeGB: Double, needsGB: Double, fit: String, reason: String
-        var speed: Double?, minutes: Double?
+    struct Pick: Decodable {
+        struct Up: Decodable { var id: String, name: String, memoryGB: Double, minutes: Double }
+        var id: String, name: String, memoryGB: Double, reason: String, now: String, up: Up?
     }
-    var chip: String, memoryGB: Int, models: [Model], best: String?
+    struct Bench: Decodable { var bugs: Int?, of: Int?, peakGB: Double?, error: String? }
+    struct Model: Decodable, Identifiable {
+        var bench: Bench?
+        var id: String, name: String, source: String, format: String, sizeGB: Double, fit: String, reason: String
+        var speed: Double?, minutes: Double?, needsGB: Double?, comfortGB: Double?, measured: Bool?
+    }
+    struct Quick: Decodable { var id: String, name: String, memoryGB: Double, minutes: Double }
+    struct Quicker: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, memoryGB: Double, speed: Double, minutes: Double, times: Double?, page: String, blocked: String }
+    var quick: Quick?, quicker: [Quicker]
+    var chip: String, memoryGB: Int, models: [Model], recommended: Pick?
 }
 
 struct ModelsView: View {
     var store: Store
     @State private var overview: Overview?
     @State private var error: String?
-    private var cap: Int { Int(store.state?.settings.memoryCapGB ?? 8) }
+    @State private var closing = false
+    private var cap: String { (store.state?.settings.memoryCapGB ?? 8).formatted() }
+
+    // Anything here changing means the list needs loading again.
+    private var changes: String {
+        guard let s = store.state else { return "" }
+        let parts: [String] = [cap, s.model.id, s.download.id ?? "", String(s.bench.index), String(s.bench.running)]
+        return parts.joined(separator: "|")
+    }
 
     var body: some View {
         Group {
             if let o = overview {
                 List {
                     Section { advice(o).padding(.vertical, 8) } header: { Text("\(o.chip), \(o.memoryGB) GB memory") }
+                    benchmark(o)
+                    faster(o)
                     group("Works on this Mac", ["good", "slow"], o)
                     group("Over your memory limit", ["big"], o)
                     group("Cannot run in Patchling", ["no"], o)
@@ -27,8 +46,12 @@ struct ModelsView: View {
             else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .navigationTitle("Models").navigationSubtitle(store.state.map { "Using \($0.model.name)" } ?? "")
-        .toolbar { ToolbarItem { Button("Reload", systemImage: "arrow.clockwise") { Task { await load() } } } }
-        .task(id: "\(cap)\(store.state?.model.id ?? "")") { await load() }
+        .toolbar {
+            ToolbarItem { Button("Close Other Apps", systemImage: "xmark.app") { closing = true }.help("Quit other apps to free memory and speed up fixes") }
+            ToolbarItem { Button("Reload", systemImage: "arrow.clockwise") { Task { await load() } } }
+        }
+        .sheet(isPresented: $closing) { CloseAppsView() }
+        .task(id: changes) { await load() }
     }
     func load() async {
         do { overview = try await store.call("models"); error = nil } catch { self.error = error.localizedDescription }
@@ -36,28 +59,94 @@ struct ModelsView: View {
 
     @ViewBuilder func advice(_ o: Overview) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let best = o.models.first(where: { $0.id == o.best }) {
-                Text("Best match: \(best.name)").font(.title2.bold())
-                Text("The largest model that fits your \(cap) GB limit at a usable speed. Speeds and times are estimates from the model files; nothing was run.").foregroundStyle(.secondary)
-                if best.id != store.state?.model.id { Button("Use This Model") { use(best) }.padding(.top, 4) }
+            if let r = o.recommended {
+                let using = r.id == store.state?.model.id && r.memoryGB == store.state?.settings.memoryCapGB
+                Text("Recommended for this Mac").font(.callout).foregroundStyle(.secondary)
+                Text("\(r.name) with \(r.memoryGB.formatted()) GB").font(.title2.bold())
+                Text(r.reason).foregroundStyle(.secondary)
+                if !r.now.isEmpty { Label(r.now, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
+                if using { Label("You are using this", systemImage: "checkmark").foregroundStyle(.green).padding(.top, 2) }
+                else { Button("Use This Setup") { apply(r.id, r.memoryGB) }.padding(.top, 4) }
+                if let up = r.up, up.id != store.state?.model.id {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("If you can spare \(up.memoryGB.formatted()) GB, \(up.name) is larger. A small fix would take about \(max(1, Int(up.minutes.rounded()))) min.").foregroundStyle(.secondary)
+                        Button("Use It") { apply(up.id, up.memoryGB) }.accessibilityLabel("Use \(up.name) with \(up.memoryGB.formatted()) gigabytes")
+                    }.padding(.top, 6)
+                }
             } else {
-                Text("No installed model fits").font(.title2.bold())
-                Text("Raise the memory limit in Settings, or install a smaller model that supports tools.").foregroundStyle(.secondary)
+                Text("No installed model suits this Mac").font(.title2.bold())
+                Text("Install a smaller model that supports tools, then press Reload.").foregroundStyle(.secondary)
             }
         }.frame(maxWidth: 640, alignment: .leading)
     }
+    @ViewBuilder func benchmark(_ o: Overview) -> some View {
+        let b = store.state?.bench, fits = o.models.filter { ["good", "slow"].contains($0.fit) }.count
+        if fits > 0 {
+            Section("Benchmark") {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let b, b.running {
+                            Text(b.name.isEmpty ? "Starting" : "Testing \(b.name)").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                            Text("Model \(max(1, b.index)) of \(b.total). Fixes wait until this is done.").font(.callout).foregroundStyle(.secondary)
+                        } else {
+                            Text("See how your models really do on this Mac").fontWeight(.medium)
+                            Text(b?.note.isEmpty == false ? b!.note : "Runs \(fits == 1 ? "the 1 model" : "each of the \(fits) models") within your memory limit: speed, memory, and three small bugs to find. Takes a few minutes each.").font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if b?.running == true { Button("Stop") { Task { await store.send("cancel-benchmark", [:]) } } }
+                    else { Button("Run Benchmark") { Task { await store.send("benchmark", [:]) } } }
+                }.padding(.vertical, 5)
+            }
+        }
+    }
+    @ViewBuilder func faster(_ o: Overview) -> some View {
+        let d = store.state?.download
+        if o.quick != nil || !o.quicker.isEmpty || d?.id != nil {
+            Section {
+                if let q = o.quick, q.id != store.state?.model.id {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(q.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                            Text("Already on this Mac. About \(max(1, Int(q.minutes.rounded()))) min for a small fix, with \(q.memoryGB.formatted()) GB").font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer(); Button("Use It") { apply(q.id, q.memoryGB) }.accessibilityLabel("Use \(q.name)")
+                    }.padding(.vertical, 5)
+                }
+                ForEach(o.quicker) { m in
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(m.name).fontWeight(.medium)
+                            Text(m.note + (m.times.map { " About \($0.formatted(.number.precision(.fractionLength(0...1)))) times as fast as your recommended model." } ?? "")).font(.callout).foregroundStyle(.secondary)
+                            Text("\(m.sizeGB.formatted(.number.precision(.fractionLength(1)))) GB download, works best with \(m.memoryGB.formatted()) GB of memory. Estimated").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                            if !m.blocked.isEmpty { Text(m.blocked).font(.callout).foregroundStyle(.orange) }
+                        }
+                        Spacer()
+                        if let u = URL(string: m.page) { Link("About", destination: u).accessibilityLabel("About \(m.name)") }
+                        if d?.id == m.id, let d {
+                            ProgressView(value: min(d.done, d.total), total: max(d.total, 1)).frame(width: 90).accessibilityLabel("Downloading \(m.name)")
+                            Button("Cancel") { Task { await store.send("cancel-model", [:]) } }
+                        } else { Button("Download") { Task { await store.send("get-model", ["id": m.id, "token": HuggingFaceKey.read() ?? ""]) } }.disabled(!m.blocked.isEmpty || d?.id != nil).accessibilityLabel("Download \(m.name)") }
+                    }.padding(.vertical, 5)
+                }
+                if let e = d?.problem, !e.isEmpty { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
+            } header: { Text("Faster models") }
+        }
+    }
     @ViewBuilder func group(_ title: String, _ fits: [String], _ o: Overview) -> some View {
         let list = o.models.filter { fits.contains($0.fit) }
-        if !list.isEmpty { Section(title) { ForEach(list) { row($0, best: $0.id == o.best) } } }
+        if !list.isEmpty { Section(title) { ForEach(list) { row($0, best: $0.id == o.recommended?.id) } } }
     }
     func row(_ m: Overview.Model, best: Bool) -> some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(m.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    if best { Image(systemName: "star.fill").foregroundStyle(.green).accessibilityLabel("Best match") }
+                    if best { Image(systemName: "star.fill").foregroundStyle(.green).accessibilityLabel("Recommended") }
                 }
                 Text(detail(m)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                if let e = m.bench?.error { Text("Benchmark: \(e)").font(.callout).foregroundStyle(.orange) }
+                else if let b = m.bench, let n = b.bugs, let of = b.of { Text("Benchmark: found \(n) of \(of) bugs, used \((b.peakGB ?? 0).formatted(.number.precision(.fractionLength(1)))) GB").font(.callout).foregroundStyle(.secondary).monospacedDigit() }
             }
             Spacer()
             if m.id == store.state?.model.id { Label("In use", systemImage: "checkmark").foregroundStyle(.secondary) }
@@ -66,9 +155,10 @@ struct ModelsView: View {
     }
     func detail(_ m: Overview.Model) -> String {
         guard let s = m.speed, let t = m.minutes else { return "\(m.source). \(m.reason)" }
-        let memory = m.fit == "big" ? m.reason : "\(m.reason), about \(Int(m.needsGB.rounded(.up))) GB"
-        return "\(m.source). \(memory). About \(Int(s.rounded())) tokens per second, \(max(1, Int(t.rounded()))) min for a small fix"
+        let memory = m.fit == "big" ? m.reason : "\(m.reason), works best with \((m.comfortGB ?? 0).formatted()) GB"
+        return "\(m.source). \(memory). \(m.measured == true ? "Measured" : "Estimated"): \(Int(s.rounded())) tokens per second, \(max(1, Int(t.rounded()))) min for a small fix"
     }
+    func apply(_ id: String, _ gb: Double) { Task { await store.send("use", ["id": id, "memoryCapGB": gb]) } }
     func use(_ m: Overview.Model) { Task { await store.send("use", ["id": m.id]) } }
 }
 

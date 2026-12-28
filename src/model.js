@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { contextFor, weightsGB } from './memory.js';
+import { createSampler, placement } from './usage.js';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,7 +10,8 @@ import { afterAwake, awakeMs } from './awake.js';
 import { settings, modelPath, HOME } from './config.js';
 
 let stopReason = '', loaded = '', proc = null, port = 0, ready = null, idleTimer = null, busy = 0;
-export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0 };
+export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
+const noUsage = { gpu: null, cpu: null, otherGPU: null };
 
 let stepPeak = 0;
 const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -20,6 +23,23 @@ function interpreter() {
   const line = fs.readFileSync(bin, 'utf8').split('\n')[0];
   if (!line.startsWith('#!') || !line.includes('python')) throw new Error('Could not find the Python used by mlx_lm.server');
   return line.slice(2).trim().split(' ')[0];
+}
+
+// Some models always think first, with no way to turn it off, and use up a short answer on it.
+// Their chat format gets one more line, so that enable_thinking=false starts them past the thinking.
+export function switchable(template) {
+  if (!template || !/<\/?think>/.test(template) || /enable_thinking/.test(template) || !/add_generation_prompt/.test(template)) return '';
+  const opens = /<think>\\n['"]\s*-?}}\s*{%-?\s*endif\s*-?%}\s*$/.test(template);
+  return `${template}{%- if add_generation_prompt and enable_thinking is defined and not enable_thinking -%}{{- "${opens ? '' : '<think>'}\\n\\n</think>${keepsThinking(template) ? '' : '\\n\\n'}" -}}{%- endif -%}`;
+}
+// These formats write a message's "thinking" straight between the marks. What is sent back must match what
+// the model saw, to the letter, or it has to read the whole conversation again at every step.
+const keepsThinking = (template) => /["']<think>["']\s*\+\s*message\.thinking\s*\+\s*["']<\/think>["']/.test(template) && /preserve_thinking/.test(template);
+export const asSeen = (messages) => messages.map((m) => (m.role !== 'assistant' ? m : { ...m, thinking: m.reasoning_content ?? '\n\n' }));
+let sameText = false;
+function templateOf(model) {
+  try { return fs.readFileSync(path.join(model, 'chat_template.jinja'), 'utf8'); } catch {}
+  try { const t = JSON.parse(fs.readFileSync(path.join(model, 'tokenizer_config.json'), 'utf8')).chat_template; return typeof t === 'string' ? t : ''; } catch { return ''; }
 }
 
 async function start(model) {
@@ -45,26 +65,43 @@ main()`;
   stopReason = '';
   const log = fs.openSync(path.join(HOME, 'model.log'), 'w');
   // GGUF models run in llama.cpp. Memory mapping is off so the usage we measure is the real figure.
+  const context = contextFor(weightsGB(model), capGB, settings.maxContext); stats.context = gguf ? context : null; // llama.cpp fixes this when it loads
+  const template = gguf ? '' : switchable(templateOf(model));
+  sameText = !!template && keepsThinking(template);
   const p = gguf ? spawn('/usr/bin/nice', ['-n', '10', 'llama-server', '-m', model, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-webui', '--jinja',
-    '-c', String(settings.contextTokens + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', '-lm', 'none', '--no-mmproj'], { stdio: ['ignore', log, log] })
+    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', '-lm', 'none', '--no-mmproj', '-lv', '4'], { stdio: ['ignore', log, log] })
     : spawn('/usr/bin/nice', ['-n', '10', interpreter(), '-c', boot, '--model', model, '--host', '127.0.0.1', '--port', String(port),
-    '--allowed-origins', 'http://127.0.0.1', '--prompt-cache-size', '6', '--prompt-cache-bytes', '900000000', '--prefill-step-size', '1024'],
+    '--allowed-origins', 'http://127.0.0.1', '--prompt-cache-size', '6', '--prompt-cache-bytes', '900000000', '--prefill-step-size', '256', ...(template ? ['--chat-template', template] : [])],
   { stdio: ['ignore', log, log], env: { ...process.env, HF_HUB_OFFLINE: '1' } });
   fs.closeSync(log);
   proc = p;
   p.on('error', () => {});
-  p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; } });
-  watch(p, capGB);
+  p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; } });
+  watch(p); watchUsage(p);
   for (let i = 0; i < 240; i++) {
     if (proc !== p) throw new Error('The model stopped while loading. See ' + path.join(HOME, 'model.log'));
-    if (await fetch(`http://127.0.0.1:${port}${gguf ? '/health' : '/v1/models'}`).then((r) => r.ok, () => false)) { stats.state = 'ready'; return; }
+    if (await fetch(`http://127.0.0.1:${port}${gguf ? '/health' : '/v1/models'}`).then((r) => r.ok, () => false)) {
+      stats.state = 'ready'; stats.onGPU = 100;
+      if (gguf) try { stats.onGPU = placement(fs.readFileSync(path.join(HOME, 'model.log'), 'utf8')); } catch { stats.onGPU = null; }
+      return;
+    }
     await sleep(500);
   }
   unload(); throw new Error('The model took too long to load.');
 }
 
-async function watch(p, capGB) {
+async function watchUsage(p) {
+  const sample = createSampler(p.pid);
   while (proc === p) {
+    const u = await sample();
+    if (proc === p) Object.assign(stats, stats.state === 'working' ? u || {} : noUsage);
+    await sleep(3000);
+  }
+  if (!proc) Object.assign(stats, noUsage);
+}
+async function watch(p) {
+  while (proc === p) {
+    const capGB = settings.memoryCapGB; // read each time, so a change in the app applies at once
     const { stdout } = await exec('/usr/bin/footprint', [String(p.pid)], { timeout: 10000 });
     const m = stdout.match(/phys_footprint:\s*([\d.]+)\s*(KB|MB|GB)/);
     if (m && proc === p) {
@@ -92,11 +129,13 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
     if (signal?.aborted) throw new Error('stopped');
     stats.state = 'working';
     const t = awakeMs(); stepPeak = 0;
-    const r = await post({ messages, tools, max_tokens: maxTokens, temperature: 0.6, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think } }, signal);
+    const r = await post({ messages: sameText ? asSeen(messages) : messages, tools, max_tokens: maxTokens, temperature: 0.6, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, reasoning_effort: think ? 'medium' : 'low', ...(sameText && { preserve_thinking: true }) } }, signal);
     stats.tokensPerSecond = Math.round((r.usage.completion_tokens / Math.max(0.5, (awakeMs() - t) / 1000)) * 10) / 10;
     return { message: r.choices[0].message, finish: r.choices[0].finish_reason, usage: r.usage, seconds: (awakeMs() - t) / 1000, peakGB: Math.max(stepPeak, stats.memoryGB) };
   } catch (e) {
     // The model server keeps working on abandoned requests, so a failed one means a restart.
+    // The connection drops a moment before the process is reported gone; give it time, or a crash looks like a network blip.
+    for (let i = 0; i < 10 && proc && !signal?.aborted; i++) await sleep(100);
     const died = !proc, tail = died ? lastError() : ''; unload();
     if (stopReason) throw Object.assign(new Error(`The model ${stopReason}.`), { memory: true });
     if (died && tail) throw Object.assign(new Error(`The model stopped: ${tail}`), { memory: /insufficient memory|out of memory|unable to allocate/i.test(tail) });

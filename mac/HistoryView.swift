@@ -7,13 +7,10 @@ struct HistoryView: View {
     private var shown: [Job] {
         search.isEmpty ? store.history : store.history.filter { "\($0.name) \($0.repo) #\($0.number) \($0.label)".localizedCaseInsensitiveContains(search) }
     }
-    var body: some View {
-        Group {
-            if store.history.isEmpty {
-                ContentUnavailableView("No closed fixes yet", systemImage: "clock.arrow.circlepath", description: Text("Fixes move here once you open a pull request or discard them."))
-            } else if shown.isEmpty { ContentUnavailableView.search(text: search) }
-            else {
-                List(shown) { job in
+    @ViewBuilder func rows(_ title: String, _ jobs: [Job]) -> some View {
+        if !jobs.isEmpty {
+            Section(title) {
+                ForEach(jobs) { job in
                     Button { store.selection = .job(job.id) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: job.symbol).foregroundStyle(job.tint).frame(width: 20)
@@ -30,6 +27,19 @@ struct HistoryView: View {
                         if let u = job.pr.flatMap(URL.init) { Link("Open Pull Request", destination: u) }
                         Button("Delete", role: .destructive) { Task { await store.delete(job.id) } }
                     }
+                }
+            }
+        }
+    }
+    var body: some View {
+        Group {
+            if store.history.isEmpty {
+                ContentUnavailableView("No closed fixes yet", systemImage: "clock.arrow.circlepath", description: Text("Fixes move here once you open a pull request or discard them."))
+            } else if shown.isEmpty { ContentUnavailableView.search(text: search) }
+            else {
+                List {
+                    rows("Your Projects", shown.filter { !$0.fromOnline })
+                    rows("Random Fixes from Online", shown.filter(\.fromOnline))
                 }.listStyle(.inset)
             }
         }

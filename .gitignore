@@ -1,2 +1,4 @@
 Patchling.app/
 node_modules/
+dist/
+.DS_Store

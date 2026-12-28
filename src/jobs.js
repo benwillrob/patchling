@@ -7,9 +7,14 @@ import { JOBS, WORK, settings, readJSON, writeJSON } from './config.js';
 import * as github from './github.js';
 import { solve } from './agent.js';
 import { unload } from './model.js';
+import { related, commandFor, smallest } from './tests.js';
 import { runSandboxed } from './sandbox.js';
 import { exec } from './exec.js';
 import { clip } from './tools.js';
+import * as library from './library.js';
+import { TEST } from './locate.js';
+import { bench } from './bench.js';
+import { prBody, holdReason, blockReason, quiet, refusesAI, RULES } from './report.js';
 
 export const jobs = new Map();
 for (const f of fs.readdirSync(JOBS).filter((f) => f.endsWith('.json'))) {
@@ -25,27 +30,78 @@ const save = (j) => writeJSON(path.join(JOBS, j.id + '.json'), j);
 const dirOf = (j) => path.join(WORK, j.id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function detect(repo) {
-  const has = (f) => fs.existsSync(path.join(repo, f));
-  const out = { setup: '', test: '' };
+const onPath = (tool) => process.env.PATH.split(':').some((d) => d && fs.existsSync(path.join(d, tool)));
+// Every Python on this Mac, newest first. Plain "python3" is often an old one.
+export function pythons() {
+  const found = new Map();
+  for (const d of [...process.env.PATH.split(':'), '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean)) {
+    let names = []; try { names = fs.readdirSync(d); } catch {}
+    for (const n of names) { const m = n.match(/^python3\.(\d+)$/); if (m && !found.has(+m[1])) found.set(+m[1], path.join(d, n)); }
+  }
+  return [...found].sort((a, b) => b[0] - a[0]).map(([minor, file]) => ({ minor, file }));
+}
+// Whether Python 3.<minor> fits a rule like ">=3.10,<3.14".
+export const fits = (rule, minor) => (rule || '').split(',').every((part) => {
+  const m = part.trim().match(/^(>=|<=|==|!=|~=|>|<)\s*3(?:\.(\d+))?(\.\*|\.\d+)?/); if (!m || m[2] === undefined) return true;
+  const n = +m[2], patch = !!m[3] && m[3] !== '.*' && m[3] !== '.0';
+  return { '>=': minor >= n, '<=': minor <= n, '==': minor === n, '!=': patch || minor !== n, '~=': m[3] ? minor === n : minor >= n, '>': patch ? minor >= n : minor > n, '<': patch ? minor <= n : minor < n }[m[1]];
+});
+const INSTALL = { pnpm: 'brew install pnpm', yarn: 'brew install yarn', bun: 'brew install oven-sh/bun/bun', cargo: 'brew install rust', go: 'brew install go' };
+
+// How to set a project up and check it. "check" says whether that check is its tests or only its build, "needs" names a tool that is missing.
+export function detect(repo, { has: tool = onPath, python = pythons() } = {}) {
+  const has = (f) => fs.existsSync(path.join(repo, f)), read = (f) => { try { return fs.readFileSync(path.join(repo, f), 'utf8'); } catch { return ''; } };
+  const out = { setups: [], test: '', check: 'test', needs: '', others: [], extras: () => '' }, need = (t) => { if (!tool(t)) out.needs = t; };
   if (has('package.json')) {
-    const p = readJSON(path.join(repo, 'package.json'), {});
+    const p = readJSON(path.join(repo, 'package.json'), {}), scripts = p.scripts || {};
     const deps = Object.keys({ ...p.dependencies, ...p.devDependencies }).length;
-    if (deps) out.setup = has('pnpm-lock.yaml') ? 'pnpm install --frozen-lockfile' : has('yarn.lock') ? 'yarn install --frozen-lockfile' : has('package-lock.json') ? 'npm ci --no-audit --no-fund' : 'npm install --no-audit --no-fund --no-package-lock';
-    if (p.scripts?.test && !p.scripts.test.includes('no test specified')) out.test = 'npm test --silent';
-  } else if (has('Cargo.toml')) { out.setup = 'cargo fetch'; out.test = 'cargo test --offline -q'; }
-  else if (has('go.mod')) { out.setup = 'go mod download'; out.test = 'go test ./...'; }
+    const lock = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lock') || has('bun.lockb') ? 'bun' : '';
+    // With two lock files, the one whose tool is here will do.
+    const by = has('package-lock.json') && (!lock || !tool(lock)) ? 'npm' : lock;
+    // A project of several packages can have nothing to install at the top and still need it.
+    if (deps || by || p.workspaces) { out.setups = [by === 'npm' ? 'npm ci --no-audit --no-fund' : by ? `${by} install --frozen-lockfile` : 'npm install --no-audit --no-fund --no-package-lock']; if (by) need(by);
+      // A package that will not compile here should not take all the others down with it.
+      out.setups.push(`${out.setups[0]} --ignore-scripts`); }
+    if (scripts.test && !scripts.test.includes('no test specified')) out.test = 'npm test --silent';
+    else {
+      // No tests: that it still builds is the next best thing to know.
+      const s = ['typecheck', 'type-check', 'check-types', 'tsc', 'build', 'compile'].find((n) => scripts[n]);
+      // Some builds download things, which is not possible here. Then checking the types still works.
+      const ways = [s && `npm run --silent ${s}`, has('tsconfig.json') && (deps || by) && 'node_modules/.bin/tsc --noEmit'].filter(Boolean);
+      out.test = ways[0] || ''; out.others = ways.slice(1); out.check = out.test ? 'build' : 'test';
+    }
+  } else if (has('Cargo.toml')) { out.setups = ['cargo fetch']; out.test = 'cargo test --offline -q'; need('cargo'); }
+  else if (has('go.mod')) { out.setups = ['go mod download']; out.test = 'go test ./...'; need('go'); }
   else if (has('pyproject.toml') || has('requirements.txt') || has('setup.py')) {
-    out.setup = `python3 -m venv .venv && .venv/bin/pip install -q pytest ${has('requirements.txt') ? '-r requirements.txt' : '-e .'}`;
+    const toml = read('pyproject.toml'), rule = toml.match(/^\s*requires-python\s*=\s*["']([^"']+)/m)?.[1] || read('setup.py').match(/python_requires\s*=\s*["']([^"']+)/)?.[1];
+    const part = (name) => toml.split(new RegExp(`^\\[${name}\\]`, 'm'))[1]?.split(/^\[/m)[0] || '', named = (text) => ['test', 'tests', 'testing', 'dev'].find((n) => new RegExp(`^\\s*["']?${n}["']?\\s*=`, 'm').test(text));
+    const extra = named(part('project\\.optional-dependencies')), group = named(part('dependency-groups')), pip = '.venv/bin/python -m pip install -q';
+    const install = [has('requirements.txt') && `${pip} -r requirements.txt`, (has('setup.py') || /^\[(project|build-system)\]/m.test(toml)) && `${pip} -e '.${extra ? `[${extra}]` : ''}'`, group && `${pip} --group ${group}`].filter(Boolean);
+    // Tests that miss a module get the optional part of the project that brings it.
+    out.extras = (said) => {
+      const missing = [...said.matchAll(/No module named '([\w]+)/g)].map((m) => m[1].toLowerCase()), flat = (t) => t.toLowerCase().replace(/[-_.]/g, '');
+      const lists = [...part('project\\.optional-dependencies').matchAll(/^\s*["']?([\w.-]+)["']?\s*=\s*\[([^]*?)\](?=\s*(?:#.*)?$)/gm)];
+      const want = [...new Set(missing.map((m) => lists.filter(([, , l]) => [...l.matchAll(/["']([\w.-]+)/g)].some((x) => flat(x[1]) === flat(m))).sort((a, b) => a[2].length - b[2].length)[0]?.[1]).filter(Boolean))];
+      return want.length ? `${pip} -e '.[${want.join(',')}]'` : '';
+    };
+    const ok = python.filter((x) => fits(rule, x.minor));
+    if (python.length && !ok.length) out.needs = `Python ${rule}`;
+    // Newest first. The very newest can be too new for a package, so an older one gets a turn when setup fails.
+    out.setups = (ok.length ? ok.slice(0, 3).map((x) => x.file) : ['python3']).map((x) => [`${x} -m venv --clear .venv`, `${pip} -U pip pytest`, ...install].join(' && '));
     out.test = '.venv/bin/python -m pytest -q';
   } else if (has('Package.swift')) out.test = 'swift test --disable-sandbox';
+  // Plain Python projects use the built-in test runner and need nothing installed.
+  if (!out.test) for (const d of ['tests', 'test']) {
+    let names = []; try { names = fs.readdirSync(path.join(repo, d)); } catch {}
+    if (names.some((f) => /^test.*\.py$/.test(f))) { out.test = `${python[0]?.file || 'python3'} -m unittest discover -s ${d}${names.includes('__init__.py') ? ' -t .' : ''}`; out.check = 'test'; break; }
+  }
   return out;
 }
 
-export function enqueue(repo, number, title) {
+export function enqueue(repo, number, title, extra = {}) {
   const old = [...jobs.values()].find((j) => j.repo === repo && j.number === number && ['queued', 'running', 'review', 'publishing'].includes(j.status));
   if (old) return old;
-  const j = { id: crypto.randomUUID().slice(0, 8), repo, number, title, status: 'queued', created: Date.now(), log: [] };
+  const j = { id: crypto.randomUUID().slice(0, 8), repo, number, title, status: 'queued', created: Date.now(), log: [], ...extra };
   jobs.set(j.id, j); save(j); return j;
 }
 
@@ -64,49 +120,141 @@ async function gate() {
 }
 export function setPaused(p) { worker.paused = p; if (p) unload(); }
 
+// What the project is, in its own words, for the interpret stage.
+function aboutProject(repo) {
+  const read = (f) => { try { return fs.lstatSync(path.join(repo, f)).isFile() ? fs.readFileSync(path.join(repo, f), 'utf8') : ''; } catch { return ''; } };
+  const readme = fs.readdirSync(repo).find((f) => /^readme(\.\w+)?$/i.test(f)); let what = '';
+  try { what = JSON.parse(read('package.json')).description || ''; } catch {}
+  return clip([what, readme && read(readme).replace(/<[^>]*>|!?\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1800)].filter(Boolean).join('\n'), 2000);
+}
+
+// What the project asks of people who send changes.
+function rulesOf(repo) {
+  return ['.', '.github', 'docs'].flatMap((d) => { try { return fs.readdirSync(path.join(repo, d)).filter((f) => RULES.test(f)).map((f) => path.join(repo, d, f)); } catch { return []; } })
+    .map((f) => { try { return fs.lstatSync(f).isFile() ? fs.readFileSync(f, 'utf8').slice(0, 200000) : ''; } catch { return ''; } }).join('\n\n');
+}
+
+// Random issues are only worth the wait when the project's own tests can check them here. When they cannot, another issue takes this one's place.
+const tried = () => new Set([...jobs.values()].flatMap((j) => [`${j.repo}#${j.number}`, ...(j.skipped || [])]));
 async function run(j) {
+  const before = []; j.skipped = [];
+  while (await work(j, before) === 'roll') {
+    const why = j.log.at(-1); j.skipped.push(`${j.repo}#${j.number}`); fs.rmSync(dirOf(j), { recursive: true, force: true });
+    if (j.skipped.length > 4) throw new Error('Five random issues in a row had tests that do not run on this Mac. Roll again.');
+    abort.signal.throwIfAborted();
+    const i = await github.randomIssue({ where: 'public', skip: (x) => tried().has(`${x.repo}#${x.number}`) });
+    before.push({ ...why, text: `Skipped ${j.repo}#${j.number}. ${why.text}` });
+    Object.assign(j, { repo: i.repo, number: i.number, title: i.title, url: '', baseline: '', needs: '' }); save(j);
+  }
+}
+async function work(j, before = []) {
   const dir = dirOf(j), repo = path.join(dir, 'repo'), signal = abort.signal;
-  const log = (kind, text) => { j.log.push({ t: Date.now(), kind, text }); save(j); };
-  Object.assign(j, { status: 'running', started: Date.now(), log: [], error: '', warning: '' }); save(j);
+  const log = (kind, text) => { j.log.push({ t: Date.now(), kind, text, ...(j.stage && { stage: j.stage }) }); save(j); };
+  const stage = (name) => { j.stage = name; save(j); }; // the app colours each step by this
+  Object.assign(j, { status: 'running', started: Date.now(), stage: '', log: [...before], needs: '', error: '', warning: '', held: '', auto: false }); save(j);
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  // Test tools look for a package.json in the folders above. Without this one they reach the home folder, which is closed to them.
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"private":true}\n');
   log('note', `Getting ${j.repo} and issue #${j.number}`);
   const issue = await github.getIssue(j.repo, j.number, signal);
+  j.foreign = !(await github.repoInfo(j.repo)).canPush;
   Object.assign(j, { title: issue.title, url: issue.url, base: await github.clone(j.repo, repo, signal) });
 
+  j.noAI = refusesAI(rulesOf(repo));
+  if (j.foreign && j.noAI) log('note', 'This project says it does not accept AI-written changes, so Patchling will not open a pull request there.');
   const found = detect(repo), conf = settings.repos[j.repo] || {};
-  const setup = conf.setup ?? found.setup, test = conf.test ?? found.test;
-  if (setup) {
-    log('tool', `setup: ${setup}`);
-    const r = await runSandboxed(dir, setup, { timeout: 900000, network: true, signal });
-    log(r.code ? 'error' : 'result', r.code ? `Setup failed, continuing without it.\n${clip(r.out, 2000)}` : 'Setup done');
-    // Keep whatever setup produced out of the diff.
-    await github.git(repo, ['checkout', '-q', '--', '.']);
-    const extra = (await github.git(repo, ['ls-files', '-o', '--directory', '--exclude-standard'])).split('\n').filter(Boolean);
-    fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n' + extra.map((f) => '/' + f).join('\n') + '\n');
+  const setups = conf.setup !== undefined ? [conf.setup].filter(Boolean) : found.setups, test = conf.test ?? found.test;
+  j.check = conf.test === undefined ? found.check : 'test'; // a command the person set themselves counts as tests
+  if (found.needs && conf.setup === undefined) {
+    j.needs = `Install ${found.needs}${INSTALL[found.needs] ? `: run "${INSTALL[found.needs]}" in Terminal` : ''}. Without it, nothing can check this project's fixes.`; log('error', j.needs);
+    setups.length = 0;
   }
-  let testCommand = test;
-  if (test) {
-    const r = await runSandboxed(dir, test, { timeout: 300000, signal });
-    j.baseline = r.code === 0 ? 'passed' : 'failed';
-    log(r.code ? 'error' : 'result', `Tests before any change: ${j.baseline}${r.code ? '\n' + clip(r.out, 1500) : ''}`);
-    if (r.code === 127) testCommand = '';
+  // Keep whatever setup or a build produced out of the diff. Says whether files of the project itself were changed by it.
+  const tidy = async () => {
+    const touched = (await github.git(repo, ['diff', '--name-only'])).trim(); await github.git(repo, ['checkout', '-q', '--', '.']);
+    const extra = (await github.git(repo, ['ls-files', '-o', '--directory', '--exclude-standard'])).split('\n').filter(Boolean);
+    if (extra.length) fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n' + extra.map((f) => '/' + f).join('\n') + '\n');
+    return !!touched;
+  };
+  for (const [n, setup] of setups.entries()) {
+    log('tool', `setup: ${setup}`);
+    const r = await runSandboxed(dir, setup, { timeout: 900000, network: true, signal }), more = r.code && n < setups.length - 1 && !r.timedOut;
+    log(r.code ? 'error' : 'result', r.code ? `Setup failed, ${more ? 'trying another way' : 'continuing without it'}.\n${clip(r.out, 2000)}` : 'Setup done');
+    if (!more) break;
+  }
+  if (setups.length) await tidy();
+  const testCommand = found.needs && j.needs ? '' : test, what = j.check === 'build' ? 'Build' : 'Tests', LONG = 60000;
+  const files = (await github.git(repo, ['ls-files'])).split('\n').filter(Boolean), testFiles = files.filter((f) => TEST.test(f));
+  // Which command checks a change to this file: only its own tests where that is possible.
+  const testsFor = (file, name) => {
+    if (!testCommand || j.check === 'build' || conf.test !== undefined) return { command: testCommand };
+    const list = related(repo, testFiles, file, name), command = commandFor(repo, list, testCommand);
+    if (command) return { command, files: list, each: list.length > 1 ? list.map((f) => ({ command: commandFor(repo, [f], testCommand), files: [f] })) : [] };
+    return { command: commandFor(repo, smallest(repo, testFiles), testCommand) ? '' : testCommand }; // no test covers it, or only the whole suite can be run
+  };
+  // Runs a command on the untouched code. Setup problems that show up here are put right once.
+  const known0 = new Map();
+  const before0 = async (command, timeout = LONG) => {
+    if (known0.has(command)) return known0.get(command);
+    log('tool', `check: ${command}`); const t0 = Date.now();
+    let r = await runSandboxed(dir, command, { timeout, signal }), used = command;
+    const more = r.code && conf.setup === undefined && conf.test === undefined ? found.extras(r.out) : '';
+    if (more) { log('tool', `setup: ${more}`); await runSandboxed(dir, more, { timeout: 900000, network: true, signal }); await tidy(); r = await runSandboxed(dir, command, { timeout, signal }); }
+    for (const other of j.check === 'build' && conf.test === undefined && r.code ? found.others : []) {
+      const o = await runSandboxed(dir, other, { timeout, signal }); if (o.code) continue;
+      log('note', `"${command}" does not work here, so "${other}" is the check.`); used = other; r = o; break;
+    }
+    const state = r.code === 0 ? 'passed' : 'failed';
+    log(r.code ? 'error' : 'result', `${what} before any change: ${state}${r.timedOut ? ', they take too long' : ''} (${Math.max(1, Math.round((Date.now() - t0) / 1000))} s)${r.code ? '\n' + clip(r.out, 1500) : ''}`);
+    if (r.code === 127 || r.timedOut) used = '';
+    if (j.check === 'build' && await tidy()) { used = ''; log('note', 'Building changes files that belong to the project, so the build is not used as a check.'); }
+    const res = { command: used, state: used ? state : '' }; known0.set(command, res); return res;
+  };
+  // For a random issue, one or two small test files show in seconds whether tests run on this Mac at all.
+  if (j.online) {
+    const quick = j.check === 'test' ? smallest(repo, testFiles).map((f) => commandFor(repo, [f], testCommand)).filter(Boolean) : [];
+    let ok = false; for (const c of quick.length ? quick : j.check === 'test' && testCommand ? [testCommand] : []) if ((await before0(c, quick.length ? 30000 : LONG)).state === 'passed') { ok = true; break; }
+    if (!ok) { log('note', j.needs || (testCommand && j.check === 'test' ? 'Its tests do not run on this Mac, so they cannot check a fix.' : 'It has no tests that run here.')); return 'roll'; }
   }
   const changed = async () => { await github.git(repo, ['add', '-A']); return (await github.git(repo, ['diff', '--cached', '--name-only'])).trim(); };
-  const files = fs.readdirSync(repo).filter((f) => f !== '.git').slice(0, 60).join('\n');
-  const res = await solve({ dir, issue, files, testCommand, signal, log, gate, paused: () => worker.paused, changed, warn: (cmd) => { j.warning = `The model tried to reach private files, probably because the issue text told it to. It was blocked. Command: ${cmd.slice(0, 200)}`; save(j); } });
+  // Lets the confirm stage run the new tests against the old code: they should fail there.
+  const proves = async (command) => {
+    const names = (await changed()).split('\n').filter(Boolean), isTest = (f) => TEST.test(f), code = names.filter((f) => !isTest(f));
+    if (j.check === 'build' || !command || !code.length || !names.some(isTest)) return false;
+    const tree = (await github.git(repo, ['write-tree'])).trim(), old = new Set((await github.git(repo, ['ls-tree', '-r', '--name-only', 'HEAD'])).split('\n'));
+    try {
+      for (const f of code) if (old.has(f)) await github.git(repo, ['checkout', '-q', 'HEAD', '--', f]); else fs.rmSync(path.join(repo, f), { force: true });
+      const t = await runSandboxed(dir, command, { timeout: LONG, signal });
+      return t.code !== 0 && !t.timedOut;
+    } finally { await github.git(repo, ['read-tree', '--reset', '-u', tree]); }
+  };
+  await refreshHistory(); // merged fixes since last time become lessons
+  const known = await library.lookup(issue).catch(() => '');
+  if (known) log('note', 'Similar problems solved before:\n' + known);
+  const res = await solve({ dir, issue, files, project: aboutProject(repo), anyway: !!j.anyway, known, testCommand, testsFor, before: before0, commandFor: (list) => commandFor(repo, list, testCommand), check: j.check, proves, stage,
+    reset: async () => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); },
+    save: async () => { await changed(); return (await github.git(repo, ['write-tree'])).trim(); },
+    restore: async (tree) => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); await github.git(repo, ['read-tree', '--reset', '-u', tree]); },
+    diff: async () => { await changed(); return github.git(repo, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color']); },
+    signal, log, gate, paused: () => worker.paused, changed, warn: (cmd) => { j.warning = `The model tried to reach private files, probably because the issue text told it to. It was blocked. Command: ${cmd.slice(0, 200)}`; save(j); } });
   const names = await changed();
-  Object.assign(j, { prTitle: res.title, summary: res.summary, tests: res.tests, files: names.split('\n').filter(Boolean), finished: Date.now() });
-  if (!res.fixed) { j.status = 'gave_up'; save(j); fs.rmSync(dir, { recursive: true, force: true }); return; }
+  Object.assign(j, { prTitle: res.title, problem: res.problem, changes: res.changes, summary: res.summary, tests: res.tests, confirmed: res.confirmed || '', testCommand: res.command || testCommand, baseline: res.baseline || '', whole: res.whole || '', files: names.split('\n').filter(Boolean), finished: Date.now() });
+  if (!res.fixed) { j.status = 'gave_up'; j.outOfScope = !!res.outOfScope; save(j); fs.rmSync(dir, { recursive: true, force: true }); return; }
   j.diff = await github.git(repo, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color']);
   // Publishing uses exactly this tree, so what was reviewed is what gets pushed.
   j.tree = (await github.git(repo, ['write-tree'])).trim();
-  j.status = 'review'; save(j);
+  j.status = 'review'; j.blocked = blockReason(j); save(j);
+  if ((j.random ? settings.autoRandom || (settings.autoPR && !j.foreign) : settings.autoPR) && !signal.aborted) {
+    j.held = holdReason(j); save(j);
+    if (!j.held) { j.auto = true; await publish(j.id).catch(() => { j.auto = false; save(j); }); } // on failure it waits for review with the error shown
+  }
 }
 
 async function loop() {
   for (;;) {
     await sleep(1000);
     const j = [...jobs.values()].filter((x) => x.status === 'queued').sort((a, b) => a.created - b.created)[0];
+    if (bench.running) { worker.waiting = 'The benchmark is running'; continue; }
     if (!j) { worker.waiting = worker.paused ? 'Paused' : ''; continue; }
     abort = new AbortController(); worker.current = j.id;
     // -s keeps the Mac awake only while plugged in, so a job never drains the battery.
@@ -150,11 +298,30 @@ export const clearHistory = () => [...jobs.values()].filter((j) => CLOSED.includ
 // Ask GitHub how pull requests ended. Merged is final; the rest can still change.
 export async function refreshHistory() {
   const open = [...jobs.values()].filter((j) => j.status === 'done' && j.pr && j.prState !== 'merged').sort((a, b) => b.created - a.created).slice(0, 20);
-  await Promise.all(open.map(async (j) => { try { const s = await github.prState(j.pr); if (s !== j.prState && jobs.has(j.id)) { j.prState = s; save(j); } } catch {} }));
+  await Promise.all(open.map(async (j) => { try { const s = await github.prState(j.pr); if (s !== j.prState && jobs.has(j.id)) { j.prState = s; save(j); if (s === 'merged') library.learn(j); } } catch {} }));
+}
+// Sharing is always one fix at a time, after the person has seen the exact text, and only from public repos.
+export async function sharePreview(id) {
+  const j = jobs.get(id), entry = j?.prState === 'merged' && library.entryFrom(j);
+  if (!entry) throw new Error('Only merged fixes with a clear cause and solution can be shared.');
+  if (j.shared) throw new Error('You already shared this one.');
+  if (!(await github.isPublic(j.repo))) throw new Error('This fix is from a private repository, so it stays on your Mac.');
+  return { entry, repo: library.SHARED_REPO };
+}
+export async function share(id) {
+  const { entry, repo } = await sharePreview(id), j = jobs.get(id);
+  j.shared = await github.newIssue(repo, `Solution: ${entry.signs}`.slice(0, 120), 'Shared from Patchling.\n\n```json\n' + JSON.stringify(entry, null, 2).replace(/`/g, "'") + '\n```\n'); save(j);
+}
+// Picks something not tried before, so pressing it again finds something new.
+export async function random({ repo, where }) {
+  const seen = tried();
+  const i = await github.randomIssue({ repo, where, skip: (x) => seen.has(`${x.repo}#${x.number}`) });
+  return enqueue(i.repo, i.number, i.title, { random: true, online: where === 'public' });
 }
 export async function publish(id, title) {
   const j = jobs.get(id);
   if (j?.status !== 'review') throw new Error('Nothing to publish.');
+  if (blockReason(j)) throw new Error(`Patchling will not open this pull request because ${blockReason(j)}.`);
   const repo = path.join(dirOf(j), 'repo');
   j.status = 'publishing'; j.error = ''; save(j);
   try {
@@ -162,9 +329,8 @@ export async function publish(id, title) {
       await github.git(repo, ['read-tree', j.tree]);
       j.prTitle = (title || j.prTitle).slice(0, 200);
     }
-    const tests = { passed: 'The test command passed on this change.', failed: '**The test command fails on this change.**', none: 'No tests were run.', 'not run': 'No tests were run.' }[j.tests];
-    const body = `Fixes #${j.number}\n\n${j.summary}\n\n${tests}\n\n_Written by a local model with Patchling. Please review before merging._`;
-    j.pr = await github.openDraftPR(j.repo, repo, { base: j.base, branch: `patchling/issue-${j.number}-${j.id}`, title: j.prTitle, body, issue: j.number });
+    const body = prBody(j);
+    j.pr = await github.openDraftPR(j.repo, repo, { base: j.base, branch: `patchling/issue-${j.number}-${j.id}`, title: quiet(j.prTitle).split('\n')[0], body, issue: j.number, fork: j.foreign });
     Object.assign(j, { status: 'done', prState: 'open', closed: Date.now() }); save(j); fs.rmSync(dirOf(j), { recursive: true, force: true });
   } catch (e) { j.status = 'review'; j.error = e.message; save(j); throw e; }
 }

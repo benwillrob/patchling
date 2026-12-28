@@ -1,16 +1,20 @@
 import SwiftUI
 
 struct Job: Decodable, Identifiable, Equatable {
-    struct Entry: Decodable, Equatable { var t: Double, kind: String, text: String }
+    struct Entry: Decodable, Equatable { var t: Double, kind: String, text: String, stage: String? }
     var id: String, repo: String, number: Int, status: String, title: String?
     var url: String?, error: String?, summary: String?, prTitle: String?, pr: String?
-    var tests: String?, baseline: String?, files: [String]?, diff: String?, last: String?
-    var prState: String?, outcome: String?, created: Double?, closed: Double?, warning: String?, workedMs: Double?, log: [Entry]?
+    var confirmed: String?, stage: String?
+    var tests: String?, baseline: String?, check: String?, needs: String?, files: [String]?, diff: String?, last: String?
+    var problem: String?, changes: String?, held: String?, auto: Bool?, foreign: Bool?, random: Bool?, online: Bool?, outOfScope: Bool?, blocked: String?, shared: String?, prState: String?, outcome: String?, created: Double?, closed: Double?, warning: String?, workedMs: Double?, log: [Entry]?
 
     var name: String { title.flatMap { $0.isEmpty ? nil : $0 } ?? "Issue \(number)" }
+    // Picked at random from someone else's public project, so it is kept apart from the person's own.
+    var fromOnline: Bool { online == true || (random == true && foreign == true) }
     var isClosed: Bool { status == "done" || status == "discarded" }
     var active: Bool { ["queued", "running", "publishing"].contains(status) }
     var label: String {
+        if status == "gave_up", outOfScope == true { return "Out of scope" }
         if status == "done" { return ["merged": "Merged", "closed": "Pull request closed"][prState ?? ""] ?? "Draft PR open" }
         return ["queued": "Waiting", "running": "Working", "review": "Ready to review", "publishing": "Opening pull request",
          "discarded": "Discarded", "gave_up": "Could not fix", "failed": "Failed", "stopped": "Stopped"][status] ?? status
@@ -18,7 +22,7 @@ struct Job: Decodable, Identifiable, Equatable {
     var symbol: String {
         if status == "done" { return ["merged": "checkmark.circle.fill", "closed": "xmark.circle"][prState ?? ""] ?? "arrow.triangle.branch" }
         return ["queued": "clock", "running": "hammer", "review": "eye", "publishing": "arrow.up", "discarded": "trash",
-         "gave_up": "questionmark", "failed": "exclamationmark.triangle", "stopped": "stop"][status] ?? "circle"
+         "gave_up": "questionmark", "failed": "exclamationmark.triangle", "stopped": "stop.circle.fill"][status] ?? "circle"
     }
     var tint: Color { status == "review" || (status == "done" && prState != "closed") ? .green : ["failed", "gave_up"].contains(status) ? .orange : .secondary }
 }
@@ -26,10 +30,32 @@ struct Repo: Decodable, Identifiable, Hashable { var name: String, issues: Int, 
 struct Issue: Decodable, Identifiable { var number: Int, title: String; var id: Int { number } }
 struct RepoOptions: Decodable { var watch: Bool?, setup: String?, test: String? }
 struct ServerState: Decodable {
-    struct Model: Decodable { var state: String, memoryGB: Double, peakGB: Double, name: String, id: String }
+    struct Model: Decodable { var state: String, memoryGB: Double, peakGB: Double, name: String, id: String, gpu: Double?, cpu: Double?, otherGPU: Double?, onGPU: Double?
+        // Same wording as `ollama ps`.
+        var processor: String? {
+            guard let g = onGPU else { return nil }
+            return g >= 100 ? "100% GPU" : g <= 0 ? "100% CPU" : "\(Int(100 - g))%/\(Int(g))% CPU/GPU"
+        }
+    }
+    // How long a conversation fits at a given limit. Same sum as contextFor in memory.js.
+    struct Room: Decodable {
+        var baseGB: Double
+        var perToken: Double
+        var most: Double
+        func tokens(at limit: Double) -> Int { Int((min(most, max(4000, (limit * 0.97 - baseGB) / perToken)) / 1000).rounded()) * 1000 }
+    }
+    struct Bench: Decodable { var running: Bool, name: String, index: Int, total: Int, note: String }
+    struct Download: Decodable {
+        var id: String?
+        var name: String
+        var done: Double
+        var total: Double
+        var problem: String
+    }
+    struct Library: Decodable { var local: Int, shared: Int, status: String }
     struct Worker: Decodable { var paused: Bool, waiting: String, current: String?, watchError: String? }
-    struct Settings: Decodable { var memoryCapGB: Double, pluggedInOnly: Bool, label: String, repos: [String: RepoOptions] }
-    var model: Model, worker: Worker, settings: Settings, jobs: [Job]
+    struct Settings: Decodable { var memoryCapGB: Double, pluggedInOnly: Bool, autoPR: Bool, autoRandom: Bool?, library: String, label: String, repos: [String: RepoOptions] }
+    var model: Model, worker: Worker, caffeine: Bool, room: Room, bench: Bench, download: Download, library: Library, maxMemoryGB: Double, comfortGB: Double, leastGB: Double, settings: Settings, jobs: [Job]
 }
 struct Failure: LocalizedError { var errorDescription: String? }
 private struct ErrorBody: Decodable { var error: String }
@@ -94,6 +120,7 @@ struct Account: Decodable { var user: String?, error: String? }
         guard base == nil, let r = output.range(of: "http://\\S+#[0-9a-f]{48}", options: .regularExpression), let u = URL(string: String(output[r])) else { return }
         base = URL(string: "/api/", relativeTo: u); token = u.fragment ?? ""
         output = ""
+        if UserDefaults.standard.bool(forKey: "claudeCheck"), let k = ClaudeKey.read() { Task { await send("use-claude", ["key": k]) } }
         Task { await loadAccount(); await loadRepos() }
         Task { while !Task.isCancelled { await refresh(); try? await Task.sleep(for: .seconds(2)) } }
     }
@@ -120,11 +147,21 @@ struct Account: Decodable { var user: String?, error: String? }
     @discardableResult func send(_ path: String, _ body: [String: Any]) async -> Bool {
         do { let _: Empty = try await call(path, body: body); await refresh(); return true } catch { alert = error.localizedDescription; await refresh(); return false }
     }
-    func fix(_ repo: String, _ number: Int, _ title: String, replacing old: String? = nil) async {
+    // Finding one can take a few seconds, so the button shows it is busy.
+    var finding = false
+    func random(repo: String? = nil, anywhere: Bool = false) async {
+        struct New: Decodable { var id: String }
+        guard !finding else { return }
+        finding = true; defer { finding = false }
+        var body: [String: Any] = ["where": anywhere ? "public" : "mine"]
+        if let repo { body["repo"] = repo }
+        do { let n: New = try await call("random", body: body); await refresh(); selection = .job(n.id) } catch { alert = error.localizedDescription }
+    }
+    func fix(_ repo: String, _ number: Int, _ title: String, replacing old: Job? = nil, anyway: Bool = false) async {
         struct New: Decodable { var id: String }
         do {
-            let n: New = try await call("fix", body: ["repo": repo, "number": number, "title": title])
-            if let old { let _: Empty = try await call("delete", body: ["id": old]) }
+            let n: New = try await call("fix", body: ["repo": repo, "number": number, "title": title, "anyway": anyway, "random": old?.random == true, "online": old?.fromOnline == true])
+            if let old { let _: Empty = try await call("delete", body: ["id": old.id]) }
             await refresh(); selection = .job(n.id)
         } catch { alert = error.localizedDescription }
     }

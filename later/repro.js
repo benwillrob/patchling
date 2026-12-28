@@ -1,0 +1,106 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// The proof of a fix is the bug itself: it happens with the old code and no longer happens with the new.
+// The model writes a few lines that do what the report describes. They run at the end of a copy of the faulty
+// file, so they can reach everything in it, also what it does not export.
+const JS = /\.(m|c)?js$/, TS = /\.([mc]?ts|tsx|jsx)$/, PY = /\.py$/;
+export const canTry = (file) => (JS.test(file) || TS.test(file) || PY.test(file)) && !/\.d\.ts$/.test(file);
+const SLOW = /\b(freez\w*|froze\w*|hang\w*|hung|infinite|endless|never (ends?|finish\w*|returns?|stops?)|loops? forever|stuck|quadratic|time[sd]? ?out)\b/i;
+
+export const REPRO = (safe) => `You write a few lines of code that show whether a bug happens. ${safe}
+The file with the code is already loaded, so call its functions directly. Do not import them and do not write them again.
+Do what the report describes, then call expect(actual, correct). The correct value is what the report says should happen, not what the code does now.
+Reply with only the lines, in one code block. This is an example for a different bug:
+\`\`\`
+const total = sumPrices([1, 2, 3]);
+expect(total, 6);
+\`\`\`
+If it can only be seen on a screen or needs a server, reply CANNOT and the reason.`;
+
+const names = (text) => new Set([...text.matchAll(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|def|async def)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]));
+// Reads the check out of an answer, and refuses ones that could not show anything about this file.
+export function parseRepro(answer, file, text) {
+  const code = (answer.match(/```[^\n]*\n([\s\S]*?)\n?```/) || answer.match(/```[^\n]*\n([\s\S]+)$/))?.[1]?.replace(/\s+$/, '') || '';
+  if (!code) return /\bCANNOT\b/.test(answer) ? { cannot: answer.replace(/[^]*?\bCANNOT\b[\s:.,-]*/, '').replace(/\s+/g, ' ').slice(0, 200) || 'It cannot be tried here.' } : { error: 'There was no code block.' };
+  const js = !PY.test(file), body = js ? code.split('\n').filter((l) => !/^\s*import\b.*['"]/.test(l)).join('\n').trim() : code;
+  if (body.split('\n').length > 40) return { error: 'It is too long. Write at most 40 lines.' };
+  if (!/\bexpect\s*\(/.test(body)) return { error: 'It never calls expect(actual, correct).' };
+  if (/\bsumPrices\b/.test(body) && !/\bsumPrices\b/.test(text)) return { error: 'That is the example. Write the lines for this bug.' };
+  const own = names(text), again = [...body.matchAll(/^\s*(?:async\s+)?(?:function\*?|class|def|async def)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]).filter((n) => own.has(n));
+  if (again.length) return { error: `It writes ${again[0]} again. Call the one in the file.` };
+  const plain = body.replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, '');
+  if (own.size && ![...own].some((n) => new RegExp(`(^|[^\\w$.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(plain))) return { error: `It does not use anything from ${file}.` };
+  return { body };
+}
+
+const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+const TAIL_JS = (body) => `
+;async function patchlingCheck(expect) {
+${body}
+}
+{
+  const same = process.getBuiltinModule('node:util').isDeepStrictEqual, show = (v) => process.getBuiltinModule('node:util').inspect(v, { depth: 4, breakLength: 200 }).slice(0, 300);
+  let asked = 0;
+  const end = (word, text) => { process.getBuiltinModule('node:fs').writeSync(1, '\\nPATCHLING ' + word + ' ' + text + '\\n'); process.exit(0); };
+  const expect = (actual, correct) => { asked++; if (!same(actual, correct)) end('BUG', 'expected ' + show(correct) + ', got ' + show(actual)); };
+  patchlingCheck(expect).then(() => end(asked ? 'FINE' : 'ERROR', asked ? '' : 'expect was never reached'), (e) => end('ERROR', String(e && e.stack || e).slice(0, 900)));
+}
+`;
+const TAIL_PY = (body) => {
+  const wait = /\bawait\b/.test(body);
+  return `
+
+${wait ? 'async ' : ''}def _patchling_check(expect):
+${body.split('\n').map((l) => (l.trim() ? `    ${l}` : l)).join('\n')}
+
+
+def _patchling_run():
+    import os, sys, traceback
+    asked = []
+    def end(word, text):
+        sys.stdout.write("\\nPATCHLING " + word + " " + text + "\\n"); sys.stdout.flush(); os._exit(0)
+    def expect(actual, correct=True):
+        asked.append(1)
+        if actual != correct:
+            end("BUG", "expected " + repr(correct)[:300] + ", got " + repr(actual)[:300])
+    try:
+        ${wait ? 'import asyncio; asyncio.run(_patchling_check(expect))' : '_patchling_check(expect)'}
+    except BaseException:
+        end("ERROR", traceback.format_exc()[-900:])
+    end("FINE" if asked else "ERROR", "" if asked else "expect was never reached")
+
+
+_patchling_run()
+`;
+};
+
+// Writes the copy with the check at its end. Gives the command that runs it and a way to clean up.
+export function prepare(repo, file, body, python = 'python3') {
+  const dir = path.dirname(file), ext = path.extname(file), py = PY.test(file), base = path.basename(file, ext).replace(/[^\w]/g, '_');
+  const copy = path.join(dir, `patchling_check_${base}${ext}`), text = fs.readFileSync(path.join(repo, file), 'utf8'), made = [copy];
+  let command;
+  if (py) {
+    let top = dir; while (top !== '.' && fs.existsSync(path.join(repo, top, '__init__.py'))) top = path.dirname(top);
+    if (top === dir && dir !== '.' && /^\s*from\s+\./m.test(text)) top = path.dirname(dir);
+    const name = path.relative(top, copy).replace(/\.py$/, '').split(path.sep).join('.'), bin = fs.existsSync(path.join(repo, '.venv/bin/python')) ? '.venv/bin/python' : q(python);
+    command = `${bin} -c 'import sys, importlib; sys.path[:0] = sys.argv[1:3]; importlib.import_module(sys.argv[3])' ${q(top)} . ${q(name)}`;
+  } else if (TS.test(file) && fs.existsSync(path.join(repo, 'node_modules/.bin/esbuild'))) {
+    const out = `${copy}.mjs`; made.push(out);
+    command = `node_modules/.bin/esbuild ${q(copy)} --bundle --platform=node --format=esm --packages=external --loader:.css=empty --loader:.svg=text --loader:.png=empty --log-level=error --outfile=${q(out)} && node ${q(out)}`;
+  } else command = `node --no-warnings ${q(copy)}`;
+  // Whatever a script does when it is started directly should not run here.
+  fs.writeFileSync(path.join(repo, copy), text.replace(/^#!.*/, '') + (py ? TAIL_PY(body) : TAIL_JS(body)));
+  return { command, clean: () => { for (const f of made) fs.rmSync(path.join(repo, f), { force: true }); } };
+}
+// What a run says: the bug happens, everything is fine, or the check itself does not work.
+export function readRun(run, issueText) {
+  const m = run.out.match(/PATCHLING (BUG|FINE|ERROR) ?([^]*)/), said = (m?.[2] || run.out).trim().slice(0, 900);
+  if (run.timedOut) return SLOW.test(issueText) ? { state: 'happens', said: 'It never finished.' } : { state: 'broken', said: 'It did not finish in time.' };
+  if (m?.[1] === 'BUG') return { state: 'happens', said: said.split('\n')[0] };
+  if (m?.[1] === 'FINE') return { state: 'fine', said: 'Everything is as it should be.' };
+  // A crash is the bug when the report shows the same message. Otherwise the check is at fault.
+  const error = said.match(/^\s*(?:\w*(?:Error|Exception)\w*): (.+)$/m)?.[1]?.trim() || '';
+  if (m && error.length > 11 && issueText.includes(error)) return { state: 'happens', said: `It crashes: ${error}` };
+  return { state: 'broken', said: said || 'It stopped without an answer.' };
+}

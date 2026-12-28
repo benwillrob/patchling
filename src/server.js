@@ -1,44 +1,73 @@
+import { checkKey, useKey, forgetKey } from './second.js';
 import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { settings, saveSettings, token, modelPath } from './config.js';
+import { settings, saveSettings, token, modelPath, maxMemoryGB } from './config.js';
 import { stats, unload } from './model.js';
 import * as github from './github.js';
 import * as J from './jobs.js';
 import { overview } from './compat.js';
+import { PER_TOKEN, weightsGB, smallestGB, comfortableGB } from './memory.js';
+import { measured } from './measured.js';
+import * as library from './library.js';
+import { bench, startBench, cancelBench } from './bench.js';
+import { download, startDownload, cancelDownload, checkToken } from './suggest.js';
 import * as A from './account.js';
+import { awake, setAwake } from './caffeine.js';
 
 const PORT = +process.env.PATCHLING_PORT || 4317;
 const same = (a) => { const x = Buffer.from(String(a || '')), y = Buffer.from(token); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const summary = ({ log, diff, tree, ...j }) => ({ ...j, last: log.findLast((l) => l.kind === 'tool')?.text });
 
+const sizeAdvice = (f = comfortableGB) => Math.min(maxMemoryGB, f(weightsGB(modelPath()), measured(modelPath()).overheadGB));
+const limitFrom = (v) => Math.min(maxMemoryGB, Math.max(4, Math.round((+v || 8) * 2) / 2));
+
 const api = {
-  'GET state': () => ({ model: { ...stats, name: settings.modelName || path.basename(modelPath().split('/snapshots/')[0]).replace(/^models--.*?--/, '') || 'none', id: modelPath() }, worker: J.worker, settings, jobs: [...J.jobs.values()].sort((a, b) => b.created - a.created).map(summary) }),
+  'GET state': () => ({ model: { ...stats, name: settings.modelName || path.basename(modelPath().split('/snapshots/')[0]).replace(/^models--.*?--/, '') || 'none', id: modelPath() }, worker: J.worker, caffeine: awake(), bench, download, library: { local: library.localCount(), shared: library.info.shared, status: library.info.status }, maxMemoryGB, room: { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext }, comfortGB: sizeAdvice(), leastGB: sizeAdvice(smallestGB), settings, jobs: [...J.jobs.values()].sort((a, b) => b.created - a.created).map(summary) }),
   'GET repos': () => github.listRepos(),
   'GET issues': (q) => { need(q.repo); return github.listIssues(q.repo); },
   'GET job': (q) => { const j = J.jobs.get(q.id); if (!j) throw new Error('Not found'); return j; },
-  'GET models': () => overview(),
+  'GET models': () => overview({ usedGB: stats.memoryGB }),
+  'POST benchmark': async () => {
+    const fits = (await overview({ usedGB: stats.memoryGB })).models.filter((m) => ['good', 'slow'].includes(m.fit));
+    startBench(fits, { busy: () => !!J.worker.current });
+  },
+  'POST cancel-benchmark': () => cancelBench(),
+  'POST get-model': (_, b) => { startDownload(b.id, String(b.token || '')); }, // runs on; state reports progress
+  'POST check-claude': (_, b) => checkKey(String(b.key || '')),
+  'POST use-claude': (_, b) => { if (b.key) useKey(String(b.key)); else forgetKey(); },
+  'POST check-token': (_, b) => checkToken(String(b.token || '')),
+  'POST cancel-model': () => cancelDownload(),
   'POST use': async (_, b) => {
-    const m = (await overview()).models.find((x) => x.id === b.id);
+    const memoryCapGB = b.memoryCapGB === undefined ? settings.memoryCapGB : limitFrom(b.memoryCapGB);
+    const m = (await overview({ limitGB: memoryCapGB })).models.find((x) => x.id === b.id);
     if (!m) throw new Error('That model is no longer installed.');
     if (!['good', 'slow'].includes(m.fit)) throw new Error(m.reason + '.');
-    saveSettings({ model: m.id, modelName: m.name });
+    saveSettings({ model: m.id, modelName: m.name, memoryCapGB });
   },
   'GET account': () => A.account(),
   'GET login': () => A.loginStatus(),
   'POST login': () => A.startLogin(),
   'POST cancel-login': () => A.cancelLogin(),
-  'POST fix': (_, b) => { need(b.repo); if (!Number.isInteger(b.number)) throw new Error('Bad issue number'); return { id: J.enqueue(b.repo, b.number, String(b.title || '')).id }; },
+  'POST fix': (_, b) => { need(b.repo); if (!Number.isInteger(b.number)) throw new Error('Bad issue number'); return { id: J.enqueue(b.repo, b.number, String(b.title || ''), { ...(b.anyway ? { anyway: true } : {}), ...(b.random ? { random: true } : {}), ...(b.online ? { online: true } : {}) }).id }; },
+  'POST random': async (_, b) => { if (b.repo) need(b.repo); return { id: (await J.random({ repo: b.repo, where: b.where === 'public' ? 'public' : 'mine' })).id }; },
   'POST stop': (_, b) => J.stop(b.id),
   'POST discard': (_, b) => J.discard(b.id),
   'POST delete': (_, b) => J.remove(b.id),
   'POST clear-history': () => J.clearHistory(),
   'POST refresh-history': () => J.refreshHistory(),
   'POST publish': (_, b) => J.publish(b.id, b.title),
+  'GET share': (q) => J.sharePreview(q.id),
+  'POST share': (_, b) => J.share(b.id),
+  'POST forget-library': () => library.forget(),
+  'POST caffeine': (_, b) => setAwake(!!b.on),
   'POST pause': (_, b) => J.setPaused(!!b.paused),
   'POST settings': (_, b) => {
     const p = {};
-    if (b.memoryCapGB !== undefined) p.memoryCapGB = Math.min(16, Math.max(7, +b.memoryCapGB || 8));
+    if (b.memoryCapGB !== undefined) p.memoryCapGB = limitFrom(b.memoryCapGB);
+    if (['shared', 'local', 'off'].includes(b.library)) { p.library = b.library; library.info.status = ''; }
+    if (b.autoPR !== undefined) p.autoPR = !!b.autoPR;
+    if (b.autoRandom !== undefined) p.autoRandom = !!b.autoRandom;
     if (b.pluggedInOnly !== undefined) p.pluggedInOnly = !!b.pluggedInOnly;
     if (b.repo) { need(b.repo); const c = { ...settings.repos[b.repo] }; for (const k of ['setup', 'test']) if (k in b) { if (b[k] === null) delete c[k]; else c[k] = String(b[k]); } if ('watch' in b) c.watch = !!b.watch; p.repos = { ...settings.repos, [b.repo]: c }; }
     saveSettings(p); return settings;
