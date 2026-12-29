@@ -31,15 +31,15 @@ We think the work will split in two:
 | **Who decides** | It is the default | You do, every time or as a rule you set |
 
 ```mermaid
-flowchart LR
-    you([You]) --> local
-    subgraph mac [Your Mac: private, no fee per use, works offline]
-        local[Small local model] <--> app[The app<br>finds code, applies edits,<br>runs tests in a sandbox]
-        app --> sure{Did it<br>check out?}
+flowchart TB
+    you([You ask for a change]) --> local
+    subgraph mac [On your Mac: private, no fee per use, works offline]
+        local[Small local model<br>thinks and writes] <--> app[The app<br>finds code, applies edits, runs tests in a sandbox]
+        app --> sure{Did it check out?}
     end
     sure -- yes --> done([A change for you to review])
-    sure -. "not sure, and you allow it" .-> cloud[Large cloud model<br>one small question]
-    cloud -. answer .-> app
+    cloud[Large cloud model<br>one small question] -. answer .-> local
+    sure -. "not sure, and you allow it" .-> cloud
 ```
 
 ### What we believe
