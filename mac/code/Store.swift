@@ -54,9 +54,10 @@ struct EngineState: Decodable {
         var total: Double
         var problem: String
     }
+    struct Trials: Decodable { var running: Bool, kind: String, id: String, name: String, index: Int, total: Int, task: String, at: Int, of: Int, note: String }
     struct Settings: Decodable { var memoryCapGB: Double, mode: String, think: Bool, idleSeconds: Double, style: String, custom: String, computer: Bool, apps: [App]; struct App: Decodable, Identifiable, Equatable { var id: String, name: String } }
     struct Folder: Decodable, Identifiable, Equatable { var path: String, name: String, there: Bool, allowed: [String]; var id: String { path } }
-    var model: Model, caffeine: Bool, room: Room, download: Download, maxMemoryGB: Double, comfortGB: Double, leastGB: Double, settings: Settings, folders: [Folder], chats: [Chat]
+    var model: Model, caffeine: Bool, room: Room, download: Download, trials: Trials, maxMemoryGB: Double, comfortGB: Double, leastGB: Double, settings: Settings, folders: [Folder], chats: [Chat]
 }
 struct Failure: LocalizedError { var errorDescription: String? }
 private struct ErrorBody: Decodable { var error: String }

@@ -2,10 +2,17 @@ import SwiftUI
 
 struct Overview: Decodable {
     struct Pick: Decodable { var id: String, name: String, memoryGB: Double, reason: String, now: String }
-    struct Model: Decodable, Identifiable { var id: String, name: String, source: String, fit: String, reason: String, speed: Double?, comfortGB: Double?, measured: Bool? }
+    struct Model: Decodable, Identifiable { var id: String, name: String, source: String, fit: String, reason: String, speed: Double?, comfortGB: Double?, measured: Bool?, bench: Test? }
+    struct Test: Decodable {
+        var done: Int?, of: Int?, missed: [String]?, seconds: Double?, peakGB: Double?, problem: String?
+        func text(_ what: String, each: String) -> String {
+            guard let done, let of else { return problem ?? "The test did not finish" }
+            return "\(done) of \(of) \(what), \(Int((seconds ?? 0).rounded(.up))) seconds for each \(each)" + (peakGB.map { ", \($0.formatted(.number.precision(.fractionLength(1)))) GB" } ?? "")
+        }
+    }
     struct Quicker: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, memoryGB: Double, page: String, blocked: String }
     struct Vision: Decodable {
-        struct Model: Decodable, Identifiable { var id: String, name: String, source: String, needsGB: Double, fits: Bool }
+        struct Model: Decodable, Identifiable { var id: String, name: String, source: String, needsGB: Double, fits: Bool, bench: Test?; var key: String { "eyes:" + id } } // the same model can also be in the list of coding models, and two rows with one id show the same thing
         struct Offer: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, page: String, blocked: String }
         var picked: String, models: [Model], offers: [Offer]
     }
@@ -20,7 +27,7 @@ struct ModelsView: View {
     @State private var closing = false
     @State private var tab = ModelsTab.mine
     // Anything here changing means the list needs loading again.
-    private var changes: String { store.state.map { "\($0.settings.memoryCapGB)|\($0.model.id)|\($0.download.id ?? "")" } ?? "" }
+    private var changes: String { store.state.map { "\($0.settings.memoryCapGB)|\($0.model.id)|\($0.download.id ?? "")|\($0.trials.id)" } ?? "" }
 
     var body: some View {
         Group {
@@ -32,6 +39,7 @@ struct ModelsView: View {
             } else if let o = overview {
                 List {
                     Section { advice(o).padding(.vertical, 8) } header: { Text("\(o.chip), \(o.memoryGB) GB memory") }
+                    tests(o)
                     group("Works on this Mac", ["good", "slow"], o)
                     vision(o.vision, alone: o.quicker.isEmpty)
                     downloads(o)
@@ -67,18 +75,54 @@ struct ModelsView: View {
             }
         }.frame(maxWidth: 640, alignment: .leading)
     }
+    // Tests that run each model on this very Mac.
+    @ViewBuilder func tests(_ o: Overview) -> some View {
+        Section {
+            if let t = store.state?.trials, t.running {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Testing \(t.name)" + (t.total > 1 ? ", model \(t.index) of \(t.total)" : "")).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        ProgressView(value: Double(max(0, t.at - 1)), total: Double(max(1, t.of))).accessibilityLabel("Progress of the test")
+                        Text(t.of > 0 ? "\(t.task), \(t.at) of \(t.of)" : t.task).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Button("Stop") { Task { await store.send("stop-test", [:]) } }
+                }.padding(.vertical, 5)
+            } else {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Find out which model works best on this Mac").fontWeight(.medium)
+                        Text("Coding models work on 6 small projects. Vision models answer 12 questions about pictures. Allow up to 15 minutes for each model. Chats wait until it is done.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Test Coding Models") { test("code") }.disabled(!o.models.contains { ["good", "slow"].contains($0.fit) })
+                    Button("Test Vision Models") { test("vision") }.disabled(!o.vision.models.contains { $0.fits })
+                }.padding(.vertical, 5)
+                if let n = store.state?.trials.note, !n.isEmpty { Label(n, systemImage: "info.circle").foregroundStyle(.secondary) }
+            }
+        } header: { Text("Test") }
+    }
+    func test(_ kind: String, _ id: String = "") { Task { await store.send("test-models", id.isEmpty ? ["kind": kind] : ["kind": kind, "id": id]) } }
+    @ViewBuilder func score(_ t: Overview.Test?, _ what: String, each: String) -> some View {
+        if let t {
+            Label(t.text(what, each: each), systemImage: t.done == nil ? "exclamationmark.triangle" : "checklist").font(.callout).monospacedDigit()
+            if let m = t.missed, !m.isEmpty { Text("Missed: \(m.joined(separator: ", "))").font(.callout).foregroundStyle(.secondary) }
+        }
+    }
+    @ViewBuilder func testButton(_ kind: String, _ id: String, _ name: String) -> some View { Button("Test") { test(kind, id) }.disabled(store.state?.trials.running ?? true).help("Test this model on this Mac").accessibilityLabel("Test \(name)") }
     // The model that looks at pictures. It is only ever used when the person picked it here.
     @ViewBuilder func vision(_ v: Overview.Vision, alone: Bool) -> some View {
         let d = store.state?.download
         Section {
             if v.picked.isEmpty { Label(v.models.isEmpty ? "None yet, so it cannot see pictures. Download one, then pick it." : "None picked, so it cannot see pictures. Pick one.", systemImage: "eye.slash").foregroundStyle(.orange).padding(.vertical, 5) }
-            ForEach(v.models) { m in
+            ForEach(v.models, id: \.key) { m in
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(m.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                         Text("\(m.source). " + (m.fits ? "Needs about \(m.needsGB.formatted()) GB while it looks" : "Needs \(m.needsGB.formatted()) GB, over your memory limit")).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        score(m.bench, "questions right", each: "look")
                     }
                     Spacer()
+                    if m.fits { testButton("vision", m.id, m.name) }
                     if m.id == v.picked { Label("Picked", systemImage: "checkmark").foregroundStyle(.secondary); Button("Turn Off") { pick("") }.accessibilityLabel("Stop using \(m.name) for pictures") }
                     else { Button("Pick") { pick(m.id) }.disabled(!m.fits).accessibilityLabel("Pick \(m.name) for pictures") }
                 }.padding(.vertical, 5)
@@ -100,7 +144,7 @@ struct ModelsView: View {
                 }.padding(.vertical, 5)
             }
             if alone, d?.id == nil, let e = d?.problem, !e.isEmpty { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
-        } header: { Text("Vision model") } footer: { Text("For looking at pictures and windows. It takes the place of your model for a moment, says what it sees, and your model carries on.") }
+        } header: { Text("Vision model") } footer: { Text("For looking at pictures and windows. It takes the place of your model for a moment, says what it sees, and your model carries on.").fixedSize(horizontal: false, vertical: true) }
     }
     func pick(_ id: String) { Task { await store.send("use-eyes", ["id": id]); await load() } }
     @ViewBuilder func downloads(_ o: Overview) -> some View {
@@ -139,8 +183,10 @@ struct ModelsView: View {
                     if best { Image(systemName: "star.fill").foregroundStyle(.green).accessibilityLabel("Recommended") }
                 }
                 Text("\(m.source). \(m.reason)" + (m.speed.map { ". \(m.measured == true ? "Measured" : "Estimated"): \(Int($0.rounded())) tokens per second" } ?? "")).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                score(m.bench, "tasks solved", each: "task")
             }
             Spacer()
+            if m.fit == "good" || m.fit == "slow" { testButton("code", m.id, m.name) }
             if m.id == store.state?.model.id { Label("In use", systemImage: "checkmark").foregroundStyle(.secondary) }
             else if m.fit == "good" || m.fit == "slow" { Button("Use") { Task { await store.send("use", ["id": m.id]) } }.help("Use for the next answer").accessibilityLabel("Use \(m.name)") }
         }.padding(.vertical, 5)

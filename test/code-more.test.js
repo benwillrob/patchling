@@ -138,7 +138,7 @@ test('the typed commands do what they say', async () => {
 });
 test('the terminal version answers, asks and goes on with a chat', async () => {
   const p = project('cli'), home = fs.mkdtempSync(path.join(temp, 'clihome-')), port = 4700 + (process.pid % 900), cli = path.join(import.meta.dirname, '../src/code/cli.js'); fs.mkdirSync(path.join(home, 'bin'));
-  for (const f of fs.readdirSync(bin)) fs.copyFileSync(path.join(bin, f), path.join(home, 'bin', f)); const env = { ...process.env, PATCHLING_HOME: home, PATCHLING_CODE_PORT: String(port), PATCHLING_CODE_ALONE: '1', PATCHLING_TURNS: path.join(home, 'turn'), NODE_TEST_CONTEXT: '' };
+  for (const f of fs.readdirSync(bin)) fs.copyFileSync(path.join(bin, f), path.join(home, 'bin', f)); const env = { ...process.env, PATCHLING_TURNS: '', PATCHLING_HOME: home, PATCHLING_CODE_PORT: String(port), PATCHLING_CODE_ALONE: '1', PATCHLING_TURNS: path.join(home, 'turn'), NODE_TEST_CONTEXT: '' };
   fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ model: settings.model, memoryCapGB: settings.memoryCapGB, idleSeconds: 60, maxSteps: 60, maxContext: 32000 }));
   const run = (args, input = '') => new Promise((ok) => { const c = spawn(process.execPath, [cli, ...args], { cwd: p.dir, env }); let out = '', err = ''; c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (err += d)); c.on('exit', (code) => ok({ code, out, err })); if (typeof input === 'string') c.stdin.end(input); else input(c, () => out); });
   assert.match((await run(['--help'])).out, /--output-format/); assert.equal((await run(['--nope'])).code, 2); const planFile = path.join(bin, 'plan.json');

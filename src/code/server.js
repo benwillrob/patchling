@@ -20,6 +20,8 @@ import { stopTask } from './tasks.js';
 import { CUSTOM } from './custom.js';
 import { may, there } from './hands.js';
 import { getEyes, pickEyes, vision } from './eyes.js';
+import { result } from '../bench.js';
+import { keyOf, startTrials, stopTrials, trials } from './trials.js';
 
 const PORT = +process.env.PATCHLING_CODE_PORT || 4318;
 const same = (a) => { const x = Buffer.from(String(a || '')), y = Buffer.from(token); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -37,7 +39,7 @@ const at = (gb) => room(modelPath(), gb);
 const api = {
   'GET state': () => ({
     model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '' },
-    caffeine: awake(), download, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
+    caffeine: awake(), download, trials, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
     room: at(maxMemoryGB) ? { baseGB: 0, perToken: 0, most: at(settings.memoryCapGB) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext },
     settings: { memoryCapGB: settings.memoryCapGB, mode: settings.mode || 'ask', think: settings.think !== false, idleSeconds: settings.idleSeconds, style: settings.style || 'normal', custom: CUSTOM, computer: !!settings.computer, apps: settings.apps || [] },
     folders: (settings.folders || []).map((f) => ({ path: f, name: path.basename(f), there: fs.existsSync(f), allowed: settings.allowed?.[f] || [] })),
@@ -60,7 +62,13 @@ const api = {
   'POST delete': (_, b) => C.remove(b.id),
   'POST forget-folder': (_, b) => C.forgetFolder(String(b.folder || '')),
   'POST forget-commands': (_, b) => { const { [String(b.folder)]: gone, ...rest } = settings.allowed || {}; saveSettings({ allowed: rest }); },
-  'GET models': async () => { const [all, see] = await Promise.all([overview({ usedGB: stats.memoryGB }), vision()]); return { ...all, vision: see }; },
+  'GET models': async () => { const [all, see] = await Promise.all([overview({ usedGB: stats.memoryGB }), vision()]); return { ...all, vision: { ...see, models: see.models.map((m) => ({ ...m, bench: result(keyOf('vision', m.id)) })) } }; },
+  // Tests one model, or all of a kind that fit. It runs on in the background, and its state is part of the state above.
+  'POST test-models': async (_, b) => {
+    const kind = b.kind === 'vision' ? 'vision' : 'code', all = kind === 'vision' ? (await vision()).models.filter((m) => m.fits) : (await overview({ usedGB: stats.memoryGB })).models.filter((m) => ['good', 'slow'].includes(m.fit));
+    startTrials(kind, b.id ? all.filter((m) => m.id === b.id) : all);
+  },
+  'POST stop-test': () => stopTrials(),
   // The model that looks at pictures. Nothing is picked until the person does it.
   'POST use-eyes': (_, b) => pickEyes(String(b.id || '')),
   'POST get-eyes': (_, b) => getEyes(String(b.id || '')),
@@ -76,7 +84,7 @@ const api = {
   'POST get-from-shop': async (_, b) => { fetchModel(await pick(String(b.id), String(b.file))); },
   'POST cancel-model': () => cancelDownload(),
   'POST caffeine': (_, b) => setAwake(!!b.on),
-  'POST free': () => { if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); unload(); },
+  'POST free': () => { if (trials.running) throw new Error('Your models are being tested. Stop that first.'); if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); unload(); },
   // Whether macOS lets the helper use other apps. Asking shows the window of macOS that leads to the right setting.
   'GET hands': async () => ({ there: there(), may: await may() }),
   'POST ask-hands': async () => { await may(true); },

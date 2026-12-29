@@ -41,8 +41,10 @@ const RULES = `You are Patchling Code, a coding assistant. You run on this perso
 - If a tool gives an error, read it and try something different. Do not repeat the same call.
 - When you are done, say in a few plain sentences what you changed and anything that does not work yet. Do not repeat code that is already in the files.
 - If the request can mean two very different things, ask with ask_person.`;
+export const testing = { on: false }; // while models are being tested, chats wait
+const using = (c) => top(c).model || modelPath();
 const STYLES = { explain: 'The person wants to learn. After each change, explain in two or three sentences why it is done this way.', short: 'Answer in as few words as possible. No introduction and no summary.' };
-const rulesFor = (c) => c.system || RULES + (STYLES[settings.style] ? `\n- ${STYLES[settings.style]}` : '');
+const rulesFor = (c) => c.system || RULES + (STYLES[settings.style] && !c.trial ? `\n- ${STYLES[settings.style]}` : '');
 export const BUILD = '[Planning is over. You can change files and run commands again.]';
 const PLANNING = '[Planning only: nothing can be changed and no command can be run now. Look at the code you need, then answer with a short numbered plan and stop.]';
 
@@ -83,7 +85,7 @@ function doingNow(c) {
   return stats.state === 'loading' ? 'Loading the model' : c.live.doing || 'Working';
 }
 export function view(id, after = 0) {
-  const c = need(id), limit = budget(modelPath());
+  const c = need(id), limit = budget(using(c));
   return { v: version, chat: summary(c), pending: c.live.pending?.shown || null, used: Math.min(limit, c.used || 0), limit, todos: c.todos || [], tasks: tasksOf(id), count: c.items.length, items: c.items.filter((i) => i.v > after) };
 }
 // Answers as soon as something changes, and otherwise after a while, so the window follows along without asking all the time.
@@ -101,7 +103,7 @@ let lastSaid = ''; setInterval(() => { const now = [...chats.values()].map(doing
 // ---- Keeping chats
 
 const fileOf = (id) => path.join(DIR, `${id}.json`);
-export function save(c) { c = top(c); const { live, cfg, ...rest } = c; c.updated = rest.updated = Date.now(); writeJSON(fileOf(c.id), rest); }
+export function save(c) { c = top(c); if (c.trial) return; const { live, cfg, ...rest } = c; c.updated = rest.updated = Date.now(); writeJSON(fileOf(c.id), rest); }
 const fresh = () => ({ busy: false, doing: '', pending: null, abort: null, queue: [], loop: null });
 for (const f of fs.readdirSync(DIR).filter((f) => f.endsWith('.json'))) {
   const c = readJSON(path.join(DIR, f), null); if (!c?.id || !Array.isArray(c.items)) continue;
@@ -132,14 +134,17 @@ export function send(id, text) {
   if (c.live.busy) { if (cmd) throw new Error('Wait until it is done, or stop it first.'); put(c, { kind: 'user', text, waiting: true }); c.live.queue.push({ text, item: c.items.at(-1) }); return; }
   if (/^#+\s+\S/.test(text) && !text.includes('\n')) return rememberThis(c, text.replace(/^#+\s+/, ''));
   if (/^!\s*\S/.test(text)) return shell(c, text.slice(1).trim());
+  if (testing.on) throw new Error(TESTING);
   checkFolder(c.folder);
   const least = smallestGB(weightsGB(modelPath())); if (settings.memoryCapGB < least) throw new Error(`This model needs a memory limit of at least ${least} GB. Raise the limit, or pick a smaller model in Models.`);
   if (!c.title) c.title = (cmd?.title || text).split('\n')[0].replace(/^(.{40,70})\s.*$/, '$1').slice(0, 72);
   put(c, { kind: 'user', text });
   begin(c, async () => { if (cmd?.work) return cmd.work(c, rest.trim()); await turn(c, cmd ? await cmd.prompt(c, rest.trim()) : text); });
 }
+const TESTING = 'Your models are being tested. Wait for that, or stop it on the Models page.';
 // Everything that takes a while goes through here, so a chat does one thing at a time and always ends in good order.
 export function begin(c, work) {
+  if (testing.on) throw new Error(TESTING);
   c.live.busy = true; c.live.abort = new AbortController(); bump();
   c.live.done = work().catch((e) => { if (!c.live.abort.signal.aborted) put(c, { kind: 'error', text: e.message }); })
     .finally(() => { mend(c); for (const i of c.items) if (['running', 'asking'].includes(i.state)) touch(i, { state: 'stopped' }); Object.assign(c.live, { busy: false, doing: '', pending: null, using: '' }); if (![...chats.values()].some((x) => x.live.using)) release(); save(c); bump(); const q = c.live.queue.splice(0); if (q.length && !c.live.abort.signal.aborted) { const t = q.map((x) => x.text).join('\n\n'); c.items = c.items.filter((x) => !q.some((y) => y.item === x)); c.items.forEach((x, i) => { if (x.i !== i) { x.i = i; x.v = version + 1; } }); send(c.id, t); } });
@@ -180,7 +185,7 @@ async function gate(c) { for (; !calm(); ) { if (c.live.abort.signal.aborted) th
 // The first thing in a chat: the rules, the project, and what is there to use.
 async function opening(c) {
   const files = await listFiles(c.folder), out = [await about(c.folder)], own = skills(c.folder), help = agents(c.folder); c.has = {};
-  const shape = map(c.folder, files, { about: c.request || '', focus: mentioned(c.request || '', files), max: Math.min(5000, Math.max(1500, budget(modelPath()) / 5)) }); if (shape) out.push(`Most used code, with line numbers:\n${shape}`);
+  const shape = map(c.folder, files, { about: c.request || '', focus: mentioned(c.request || '', files), max: Math.min(5000, Math.max(1500, budget(using(c)) / 5)) }); if (shape) out.push(`Most used code, with line numbers:\n${shape}`);
   if (!c.parent) {
     if (own.length) { c.has.skills = true; out.push(`Skills you can load with the skill tool when they fit:\n${clip(own.map((x) => `- ${x.name}: ${x.note.slice(0, 140)}`).join('\n'), 1800)}`); }
     if (help.length) out.push(`Special helpers for the agent tool:\n${clip(help.map((x) => `- ${x.name}: ${x.note.slice(0, 140)}`).join('\n'), 1200)}`);
@@ -202,7 +207,7 @@ export async function hooks(c, event, data = {}, tool = '') {
 }
 
 export async function turn(c, text) {
-  const turnAt = c.items.findLastIndex((i) => i.kind === 'user'), files = await listFiles(c.folder), first = !c.messages.length; c.request = text; c.cfg = custom(c.folder);
+  const turnAt = c.items.findLastIndex((i) => i.kind === 'user'), files = await listFiles(c.folder), first = !c.messages.length; c.request = text; c.cfg = c.trial ? { deny: [], ask: [], allow: [], hooks: [], servers: [], wants: [] } : custom(c.folder);
   Object.assign(c.items[turnAt] || {}, { m: c.messages.length, e: c.epoch || 0 });
   if (c.cfg.open) {
     const r = await ask(c, { kind: 'trust', title: 'This project wants to run things by itself. Allow it?', command: c.cfg.wants.join('\n'), note: 'Hooks run in the sandbox. MCP servers are programs that run with your own rights, outside of it. Allow this only if you trust the project.' });
@@ -225,6 +230,12 @@ export async function turn(c, text) {
     const h = await hooks(c, 'Stop', { stop_hook_active: again > 0 }); if (h.block && again++ < 3) { c.messages.push({ role: 'user', content: `Not finished yet: ${h.block}` }); continue; }
     return out;
   }
+}
+// One message to one model, in a folder of its own, for testing it. Nothing is kept and nobody is asked.
+export async function trial(folder, text, model, signal) {
+  const c = { id: `trial-${crypto.randomUUID().slice(0, 8)}`, folder: fs.realpathSync(folder), title: '', mode: 'auto', trial: true, model, only: TOOLS.slice(0, 7).map((t) => t.function.name), items: [], messages: [], steps: [], seen: [], used: 0, note: '', todos: [], live: { ...fresh(), busy: true, abort: new AbortController() } };
+  const end = () => c.live.abort.abort(); if (signal.aborted) end(); signal.addEventListener('abort', end); put(c, { kind: 'user', text });
+  try { await turn(c, text); } finally { signal.removeEventListener('abort', end); stopTasks(c.id); fs.rmSync(tmpOf(c), { recursive: true, force: true }); } return c;
 }
 async function loop(c, turnAt, files, most = settings.maxSteps) {
   const signal = c.live.abort.signal; let empty = 0, cut = 0, crashes = 0, early = 0, again = 0; const before = new Map(); c.live.broken = {};
@@ -278,8 +289,8 @@ async function say(c, signal, words = false) {
     if (d.text) { doing(c, 'Writing'); said ? touch(said, { text: said.text + d.text }) : d.text.trim() && (said = put(c, { kind: 'say', text: d.text.trimStart() })); }
     if (d.call) { const file = d.args.match(/"path"\s*:\s*"([^"]+)"/)?.[1]; doing(c, ['edit_file', 'write_file'].includes(d.call) ? `Writing ${file || 'code'}` : 'Choosing what to look at'); }
   };
-  const id = modelPath(), left = Math.max(1200, budget(id) - size(c) + 3000);
-  let r; try { r = await model(c.messages, toolsFor(c), { signal, model: id, choice: words ? 'none' : '', think: settings.think !== false, maxTokens: Math.min(REPLY + 1000, left), onDelta }); }
+  const id = using(c), left = Math.max(1200, budget(id) - size(c) + 3000);
+  let r; try { r = await model(c.messages, toolsFor(c), { signal, model: id, choice: words ? 'none' : '', think: settings.think !== false, maxTokens: Math.min(REPLY + 1000, left), onDelta, seed: top(c).trial && 1 }); }
   catch (e) { if (signal.aborted && said) c.messages.push({ role: 'assistant', content: said.text }); throw e; }
   learned(id); top(c).spent = (top(c).spent || 0) + (r.usage.completion_tokens || 0);
   const m = r.message, found = m.tool_calls?.length ? m.tool_calls : written(m.content); let text = m.tool_calls?.length ? m.content : found.length ? '' : m.content;
@@ -341,7 +352,7 @@ async function look(c, name, a, signal) {
   if (decide(top(c).mode, name, a, [], c.cfg) === 'denied') { touch(item, { state: 'refused', result: DENIED }); return { text: `Error: ${DENIED}` }; }
   if (name === 'read_file' && PICTURE.test(a.path || '')) { const text = eyes() ? 'This is a picture. Look at it with see.' : NONE; touch(item, { state: 'failed', result: text }); return { text }; }
   const ok = seenBy(c), list = async (...x) => (await listFiles(...x)).filter(ok);
-  const most = Math.max(1500, Math.min(12000, (budget(modelPath()) - size(c) - 1500) * 3));
+  const most = Math.max(1500, Math.min(12000, (budget(using(c)) - size(c) - 1500) * 3));
   try {
     const out = clip(name === 'search' ? (await search(c.folder, a, signal)).split('\n').filter((l) => ok(l.split(':')[0])).join('\n') || 'No matches.' : await callTool('', name, a, signal, most, { repo: c.folder, list }), most); let extra = '';
     if (name === 'read_file') { const { rel } = safePath(c.folder, a.path); if (!c.seen.includes(rel)) c.seen.push(rel); extra = nested(c.folder, rel, (c.docs ||= [])); }
@@ -351,7 +362,7 @@ async function look(c, name, a, signal) {
 
 // Asks the person, and waits. A new message counts as a no that says what to do instead.
 export function ask(c, shown) {
-  c = top(c); hooks(c, 'Notification', { message: shown.title }).catch(() => {});
+  c = top(c); if (c.trial) return Promise.resolve({ allow: 'no', note: 'Nobody can answer now. Go on without it.' }); hooks(c, 'Notification', { message: shown.title }).catch(() => {});
   return new Promise((ok) => {
     const p = { shown: { id: crypto.randomUUID().slice(0, 8), ...shown }, answer: (r) => { if (c.live.pending !== p) return; c.live.pending = null; bump(); ok(r); } };
     c.live.pending = p; bump(); if (c.live.abort.signal.aborted) p.answer({ allow: 'stop' });
@@ -417,7 +428,7 @@ async function command(c, name, a, { before, turnAt, files, hook: said }) {
   const shut = /Operation not permitted|EPERM|Could not resolve host|ENOTFOUND|ECONNREFUSED/.test(r.out) && r.code ? '\n(Commands can only write in the project folder, and have no internet unless you set internet to true.)' : '';
   const cut = [-1, 134].includes(r.code) && !r.timedOut && !r.out.trim() ? '\n(It was ended from outside, without a message. If it opens a window, run it again with window set to true.)' : '';
   touch(item, { state: r.code === 0 ? 'done' : 'failed', result: (clip(r.out.trim(), 8000) || (r.code ? `It ended with code ${r.code}.` : 'It worked and printed nothing.')) + did });
-  return { text: `exit code ${r.code}${r.timedOut ? ' (stopped after 2 minutes)' : ''}\n${clip(r.out, Math.max(1500, Math.min(5000, (budget(modelPath()) - size(c) - 1500) * 3)))}${shut}${cut}${did}` };
+  return { text: `exit code ${r.code}${r.timedOut ? ' (stopped after 2 minutes)' : ''}\n${clip(r.out, Math.max(1500, Math.min(5000, (budget(using(c)) - size(c) - 1500) * 3)))}${shut}${cut}${did}` };
 }
 // In the sandbox a program that opens a window is ended at once, and nothing says why. A model then "fixes" code that was
 // fine. So this case is recognised, and the person gets a button to open the window, still inside the sandbox.
@@ -473,7 +484,7 @@ const NOTES = `This chat is getting too long, so you will only have your own not
 
 export async function shorten(c, now = false, keepThis = '') {
   // A model that turned out to need less memory than thought can be loaded again with room for a longer chat.
-  const id = modelPath(), better = room(id); if (stats.context && better > stats.context * 1.4 && size(c) > stats.context * 0.6) unload();
+  const id = using(c), better = room(id); if (stats.context && better > stats.context * 1.4 && size(c) > stats.context * 0.6) unload();
   const limit = budget(id); if (!now && (size(c) < limit - 1500 || c.messages.length < 4)) return;
   if (!now) {
     // Old results take the most room and matter least: the files can be read again.
@@ -506,5 +517,5 @@ export function mend(c) {
 
 // ---- A message sent again and again, with /loop
 
-setInterval(() => { for (const c of chats.values()) { const l = c.live.loop; if (l && !c.live.busy && Date.now() >= l.next) { l.next = Date.now() + l.every; try { send(c.id, l.text); } catch (e) { c.live.loop = null; put(c, { kind: 'error', text: e.message }); } } } }, 2000).unref();
+setInterval(() => { for (const c of chats.values()) { const l = c.live.loop; if (l && !testing.on && !c.live.busy && Date.now() >= l.next) { l.next = Date.now() + l.every; try { send(c.id, l.text); } catch (e) { c.live.loop = null; put(c, { kind: 'error', text: e.message }); } } } }, 2000).unref();
 

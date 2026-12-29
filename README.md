@@ -233,6 +233,8 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **It can look at pictures** once you pick a vision model under Models. Your coding model asks a question about a picture in the project, or about the window of a program it started. The vision model takes its place in memory for a moment, answers in words, and your coding model carries on. So the two never need room at the same time. If your coding model can see by itself, pick that one and nothing is swapped. Small vision models read text and layout well, but get counts and exact places wrong, so their answers are treated as hints.
 
+**You can test your models on your own Mac**, under Models. Each coding model gets 6 small projects: a bug to fix, a cause to find across files, failing tests, a feature, a new file and a rename. It works on them with the same tools as in a chat, and a hidden check decides whether each one is solved. Each vision model answers 12 questions about pictures with known answers. You see the score, what was missed, the time and the memory it took. Nothing is sent anywhere. It is a short test, so one point more or less says little.
+
 **What you may know from Claude Code** works here too: 27 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
 
 **In the terminal**, after `npm link` in this folder:

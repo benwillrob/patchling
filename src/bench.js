@@ -8,6 +8,7 @@ import { freeGB } from './memory.js';
 const file = path.join(HOME, 'benchmarks.json');
 const saved = readJSON(file, {});
 export const result = (id) => saved[id] || null;
+export function keep(id, r) { saved[id] = { ...r, at: Date.now() }; try { writeJSON(file, saved); } catch {} }
 export const bench = { running: false, name: '', index: 0, total: 0, note: '' };
 
 const TOOL = [{ type: 'function', function: { name: 'answer', description: 'Report the line with the bug.', parameters: { type: 'object', required: ['line', 'reason'], properties: { line: { type: 'integer', description: 'Line number of the bug' }, reason: { type: 'string', description: 'Why, in one sentence' } } } } }];
@@ -48,7 +49,7 @@ export function startBench(models, { busy }) {
       if (signal.aborted) break;
       Object.assign(bench, { name: m.name, index: bench.index + 1 });
       let r; try { r = await one(m, signal); } catch (e) { if (signal.aborted) break; r = { error: e.message }; }
-      saved[m.id] = { ...r, at: Date.now() }; try { writeJSON(file, saved); } catch {}
+      keep(m.id, r);
       unload();
     }
     bench.note = signal.aborted ? 'Stopped. Finished results were kept.' : '';
@@ -59,17 +60,20 @@ async function one(m, signal) {
   unload(); await new Promise((r) => setTimeout(r, 1500)); // let the last model's memory go back first
   if (freeGB() < m.needsGB) throw new Error('Not enough free memory just now. Close some apps and try again.');
   const go = (messages, o = {}) => chat(messages, o.tools || [], { signal, model: m.id, think: false, maxTokens: o.max || 1 });
+  const { read, write, peakGB: first } = await speed(go); let bugs = 0, peakGB = first;
+  for (const bug of BUGS) {
+    const r = await go([{ role: 'system', content: 'You find bugs. Call answer with the line number of the bug.' }, { role: 'user', content: `Report: ${bug.report}\n\n${number(bug.code)}` }], { tools: TOOL, max: 400 });
+    if (found(r.message, bug)) bugs++; peakGB = Math.max(peakGB, r.peakGB);
+  }
+  return { read, write, bugs, of: BUGS.length, peakGB };
+}
+// Tokens per second, reading and writing. `go` sends messages to the model.
+export async function speed(go) {
   await go([{ role: 'user', content: 'Hi' }]); // loading is not part of the timing
   // Different text each time, so no part of it can be reused from memory.
   const words = Array.from({ length: 1100 }, (_, i) => `${Math.random().toString(36).slice(2, 6)} ${i}`).join(' ');
   const a = await go([{ role: 'user', content: `${words}\nReply with OK.` }]);
   const read = (a.usage.prompt_tokens - (a.usage.prompt_tokens_details?.cached_tokens ?? 0)) / a.seconds;
   const b = await go([{ role: 'user', content: 'Explain in about 150 words how a binary search works.' }], { max: 160 });
-  const write = b.usage.completion_tokens / Math.max(0.1, b.seconds - b.usage.prompt_tokens / read);
-  let bugs = 0, peakGB = Math.max(a.peakGB, b.peakGB);
-  for (const bug of BUGS) {
-    const r = await go([{ role: 'system', content: 'You find bugs. Call answer with the line number of the bug.' }, { role: 'user', content: `Report: ${bug.report}\n\n${number(bug.code)}` }], { tools: TOOL, max: 400 });
-    if (found(r.message, bug)) bugs++; peakGB = Math.max(peakGB, r.peakGB);
-  }
-  return { read, write, bugs, of: BUGS.length, peakGB };
+  return { read, write: b.usage.completion_tokens / Math.max(0.1, b.seconds - b.usage.prompt_tokens / read), peakGB: Math.max(a.peakGB, b.peakGB) };
 }

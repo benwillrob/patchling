@@ -1,4 +1,5 @@
 // A scripted model in place of a real one, for the tests of Patchling Code.
+import './code.env.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

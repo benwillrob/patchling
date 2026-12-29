@@ -71,11 +71,11 @@ main()`;
   const log = fs.openSync(path.join(HOME, 'model.log'), 'w');
   // GGUF models run in llama.cpp. Memory mapping is off so the usage we measure is the real figure.
   const context = roomFor(model) || contextFor(weightsGB(model), capGB, settings.maxContext); stats.context = gguf ? context : null; // llama.cpp fixes this when it loads
-  const eyes = app.eyes?.(model); // the file with which it can read pictures
+  const eyes = app.eyes?.(model); // what it needs to read pictures
   const template = gguf ? '' : switchable(templateOf(model));
   sameText = !!template && keepsThinking(template);
   const p = gguf ? spawn('/usr/bin/nice', ['-n', '10', 'llama-server', '-m', model, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-webui', '--jinja',
-    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', '-lm', 'none', ...(eyes ? ['--mmproj', eyes] : ['--no-mmproj']), '-lv', '4'], { stdio: ['ignore', log, log] })
+    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', '-lm', 'none', ...(eyes || ['--no-mmproj']), '-lv', '4'], { stdio: ['ignore', log, log] })
     : spawn('/usr/bin/nice', ['-n', '10', interpreter(), '-c', boot, '--model', model, '--host', '127.0.0.1', '--port', String(port),
     '--allowed-origins', 'http://127.0.0.1', '--prompt-cache-size', '6', '--prompt-cache-bytes', '900000000', '--prefill-step-size', '256', ...(template ? ['--chat-template', template] : [])],
   { stdio: ['ignore', log, log], env: { ...process.env, HF_HUB_OFFLINE: '1' } });
@@ -125,7 +125,7 @@ export function unload() {
   p?.kill('SIGKILL'); give();
 }
 
-export async function chat(messages, tools, { signal, maxTokens = 3000, think = true, model = modelPath(), onDelta = null, choice = '', temperature = 0.6 } = {}) {
+export async function chat(messages, tools, { signal, maxTokens = 3000, think = true, model = modelPath(), onDelta = null, choice = '', temperature = 0.6, seed } = {}) {
   clearTimeout(idleTimer); busy++;
   try {
     if (loaded !== model && proc) unload();
@@ -137,7 +137,7 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
     if (signal?.aborted) throw new Error('stopped');
     stats.state = 'working';
     const t = awakeMs(); stepPeak = 0;
-    const r = await post({ messages: sameText ? asSeen(messages) : messages, tools, ...(choice && { tool_choice: choice }), max_tokens: maxTokens, temperature, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, reasoning_effort: think ? 'medium' : 'low', ...(sameText && { preserve_thinking: true }) } }, signal, onDelta);
+    const r = await post({ messages: sameText ? asSeen(messages) : messages, tools, ...(choice && { tool_choice: choice }), max_tokens: maxTokens, temperature, seed, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, reasoning_effort: think ? 'medium' : 'low', ...(sameText && { preserve_thinking: true }) } }, signal, onDelta);
     stats.tokensPerSecond = Math.round((r.usage.completion_tokens / Math.max(0.5, (awakeMs() - t) / 1000)) * 10) / 10;
     return { message: r.choices[0].message, finish: r.choices[0].finish_reason, usage: r.usage, seconds: (awakeMs() - t) / 1000, peakGB: Math.max(stepPeak, stats.memoryGB) };
   } catch (e) {
