@@ -56,6 +56,8 @@ sh mac/code/build.sh && open "Patchling Code.app"
 
 **In Patchling Code:** pick a model under **Models**, then press **Open Folder**. It needs no GitHub account.
 
+To let it use your other apps, switch on **Let it use apps on this Mac** in Settings. macOS then asks you once to allow **Patchling Hands** under **Privacy & Security > Accessibility**.
+
 To keep an app, drag it into Applications.
 
 ### Patchling Code in the terminal

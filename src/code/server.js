@@ -18,6 +18,7 @@ import { listFiles } from './project.js';
 import { asText, list as commandList } from './commands.js';
 import { stopTask } from './tasks.js';
 import { CUSTOM } from './custom.js';
+import { may, there } from './hands.js';
 
 const PORT = +process.env.PATCHLING_CODE_PORT || 4318;
 const same = (a) => { const x = Buffer.from(String(a || '')), y = Buffer.from(token); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -37,7 +38,7 @@ const api = {
     model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '' },
     caffeine: awake(), download, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
     room: at(maxMemoryGB) ? { baseGB: 0, perToken: 0, most: at(settings.memoryCapGB) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext },
-    settings: { memoryCapGB: settings.memoryCapGB, mode: settings.mode || 'ask', think: settings.think !== false, idleSeconds: settings.idleSeconds, style: settings.style || 'normal', custom: CUSTOM },
+    settings: { memoryCapGB: settings.memoryCapGB, mode: settings.mode || 'ask', think: settings.think !== false, idleSeconds: settings.idleSeconds, style: settings.style || 'normal', custom: CUSTOM, computer: !!settings.computer, apps: settings.apps || [] },
     folders: (settings.folders || []).map((f) => ({ path: f, name: path.basename(f), there: fs.existsSync(f), allowed: settings.allowed?.[f] || [] })),
     chats: [...C.chats.values()].sort((a, b) => b.updated - a.updated).map(C.summary),
   }),
@@ -72,12 +73,17 @@ const api = {
   'POST cancel-model': () => cancelDownload(),
   'POST caffeine': (_, b) => setAwake(!!b.on),
   'POST free': () => { if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); unload(); },
+  // Whether macOS lets the helper use other apps. Asking shows the window of macOS that leads to the right setting.
+  'GET hands': async () => ({ there: there(), may: await may() }),
+  'POST ask-hands': async () => { await may(true); },
+  'POST forget-app': (_, b) => saveSettings({ apps: (settings.apps || []).filter((x) => x.id !== b.id) }),
   'POST pause-patchling': () => pausePatchling(),
   'POST settings': (_, b) => {
     const p = {};
     if (b.memoryCapGB !== undefined) p.memoryCapGB = limitFrom(b.memoryCapGB);
     if (MODES.includes(b.mode)) p.mode = b.mode;
     if (b.think !== undefined) p.think = !!b.think;
+    if (b.computer !== undefined) p.computer = !!b.computer;
     if (['normal', 'short', 'explain'].includes(b.style)) p.style = b.style;
     if (b.idleSeconds !== undefined) p.idleSeconds = Math.min(3600, Math.max(30, Math.round(+b.idleSeconds) || 180));
     saveSettings(p);

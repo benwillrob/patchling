@@ -13,6 +13,8 @@ struct ContentView: View {
                 case nil: Welcome(store: store)
                 }
             }
+            // Without this, a question with several lines of text asks for more height than the window has, and its buttons end up below the edge.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .toolbar {
                 ToolbarItem { Button("New Chat", systemImage: "square.and.pencil") { store.newChat() }.help("Start a new chat in this folder").disabled(store.state == nil) }
                 ToolbarItem { MemoryGauge(store: store) }
@@ -272,7 +274,7 @@ struct ItemView: View, Equatable {
     private var symbol: String {
         switch item.state { case "failed": return "exclamationmark.triangle"; case "refused": return "hand.raised.slash"; case "asking": return "hand.raised"; case "stopped": return "stop.circle"; default: break }
         if item.internet == true { return "globe" }
-        return ["read_file": "doc.text", "show_code": "curlybraces", "search": "magnifyingglass", "list_files": "folder", "run": "terminal", "agent": "person.2", "ask_person": "questionmark.bubble", "todo": "checklist", "skill": "book", "mcp": "powerplug", "background": "terminal", "hook": "link"][item.name ?? ""] ?? "wrench"
+        return ["read_file": "doc.text", "show_code": "curlybraces", "search": "magnifyingglass", "list_files": "folder", "run": "terminal", "agent": "person.2", "ask_person": "questionmark.bubble", "todo": "checklist", "skill": "book", "mcp": "powerplug", "background": "terminal", "hook": "link", "computer": "cursorarrow.click.2"][item.name ?? ""] ?? "wrench"
     }
 }
 
@@ -292,7 +294,7 @@ struct Fold<Content: View>: View {
 
 struct QuestionView: View {
     var store: Store, chat: String, question: Question
-    private var symbol: String { ["internet": "globe", "question": "questionmark.bubble", "plan": "list.bullet.clipboard", "trust": "exclamationmark.shield", "mcp": "powerplug", "window": "macwindow"][question.kind] ?? "hand.raised" }
+    private var symbol: String { ["internet": "globe", "question": "questionmark.bubble", "plan": "list.bullet.clipboard", "trust": "exclamationmark.shield", "mcp": "powerplug", "window": "macwindow", "computer": "cursorarrow.click.2"][question.kind] ?? "hand.raised" }
     private var options: [String] { question.options ?? [] }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

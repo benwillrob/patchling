@@ -18,7 +18,8 @@ import { custom, trust, hook, hidden, nameOf } from './custom.js';
 import { agents, nested, skills } from './extras.js';
 import { connect, about as aboutTool } from './mcp.js';
 import { news, tasksOf, stopTasks } from './tasks.js';
-import { MORE, more } from './more.js';
+import { MORE, more, COMPUTER } from './more.js';
+import { borrowed, release, there } from './hands.js';
 import { find as findCommand, note as rememberThis, shell } from './commands.js';
 
 const DIR = path.join(HOME, 'chats'), REPLY = 4000;
@@ -58,7 +59,7 @@ export const TOOLS = [
 ];
 // Two tools exist only in chats that have something for them, because every tool costs room.
 const [SKILL, MCP] = MORE.slice(-2);
-const toolsFor = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : [])]);
+const toolsFor = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : [])]);
 
 // ---- What the person sees. Each thing in the chat has a number, and a version that goes up when it changes.
 
@@ -74,7 +75,7 @@ export function touch(i, change = {}) { if (i.of) { Object.assign(i, change); st
 const SIGNS = { done: '✓', failed: '✗', refused: '✗', running: '…', asking: '?' };
 function steps(c) { const now = c.log.filter((i) => ['tool', 'note'].includes(i.kind)).slice(-40).map((i) => `${SIGNS[i.state] || '-'} ${i.text}`).join('\n'); if (now !== c.line.result) touch(c.line, { result: now }); }
 export const doing = (c, text) => { if (c.live.doing !== text) { c.live.doing = text; bump(); } };
-export const summary = (c) => ({ id: c.id, folder: c.folder, title: c.title, created: c.created, updated: c.updated, mode: c.mode, status: c.live.pending ? 'asking' : c.live.busy ? 'working' : 'idle', doing: doingNow(c), canUndo: !c.live.busy && c.steps.length > 0, loop: c.live.loop ? c.live.loop.text : '' });
+export const summary = (c) => ({ id: c.id, folder: c.folder, title: c.title, created: c.created, updated: c.updated, mode: c.mode, status: c.live.pending ? 'asking' : c.live.busy ? 'working' : 'idle', doing: doingNow(c), canUndo: !c.live.busy && c.steps.length > 0, loop: c.live.loop ? c.live.loop.text : '', using: c.live.using || '' });
 function doingNow(c) {
   if (!c.live.busy) return '';
   if (stats.waitingFor) return `Waiting for ${stats.waitingFor} to finish`;
@@ -140,7 +141,7 @@ export function send(id, text) {
 export function begin(c, work) {
   c.live.busy = true; c.live.abort = new AbortController(); bump();
   c.live.done = work().catch((e) => { if (!c.live.abort.signal.aborted) put(c, { kind: 'error', text: e.message }); })
-    .finally(() => { mend(c); for (const i of c.items) if (['running', 'asking'].includes(i.state)) touch(i, { state: 'stopped' }); Object.assign(c.live, { busy: false, doing: '', pending: null }); save(c); bump(); const q = c.live.queue.splice(0); if (q.length && !c.live.abort.signal.aborted) { const t = q.map((x) => x.text).join('\n\n'); c.items = c.items.filter((x) => !q.some((y) => y.item === x)); c.items.forEach((x, i) => { if (x.i !== i) { x.i = i; x.v = version + 1; } }); send(c.id, t); } });
+    .finally(() => { mend(c); for (const i of c.items) if (['running', 'asking'].includes(i.state)) touch(i, { state: 'stopped' }); Object.assign(c.live, { busy: false, doing: '', pending: null, using: '' }); if (![...chats.values()].some((x) => x.live.using)) release(); save(c); bump(); const q = c.live.queue.splice(0); if (q.length && !c.live.abort.signal.aborted) { const t = q.map((x) => x.text).join('\n\n'); c.items = c.items.filter((x) => !q.some((y) => y.item === x)); c.items.forEach((x, i) => { if (x.i !== i) { x.i = i; x.v = version + 1; } }); send(c.id, t); } });
 }
 export function stop(id) { const c = need(id); c.live.loop = null; bump(); if (!c.live.busy) return; c.live.queue.length = 0; c.live.abort.abort(); c.live.pending?.answer({ allow: 'stop' }); }
 export function answer(id, asked, allow, text) { const p = need(id).live.pending; if (p?.shown.id === asked) p.answer({ allow, text: String(text || '') }); }
@@ -289,14 +290,14 @@ async function say(c, signal, words = false) {
 }
 // Some models write a tool call as plain text instead of making it.
 export function written(text = '') {
-  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); return [...TOOLS, SKILL, MCP].some((t) => t.function.name === k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
+  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); return [...TOOLS, SKILL, MCP, COMPUTER].some((t) => t.function.name === k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
 }
 
 // ---- Tools
 
 export const one = (s, n = 90) => { const l = String(s ?? '').trim().split('\n'); return l[0].slice(0, n) + (l.length > 1 || l[0].length > n ? ' …' : ''); };
 export const label = (name, a = {}) => ({ list_files: `List ${a.path && a.path !== '.' ? a.path : 'files'}`, search: `Search “${one(a.pattern, 60)}”${a.path ? ` in ${a.path}` : ''}`, show_code: `Show ${a.name || `${a.path || 'code'}${a.line ? `:${a.line}` : ''}`}`,
-  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}` })[name] || name;
+  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}`, computer: `Use ${one(a.app || 'an app', 40)}` })[name] || name;
 
 async function use(c, call, turnAt, files, before, cutOff) {
   const name = call.function.name, signal = c.live.abort.signal; let a;
@@ -431,6 +432,7 @@ export async function wantsWindow(c, cmd, r, files) {
 async function openWindow(c, say, cmd, item) {
   const no = await permit(c, say, item, { kind: 'window', title: 'Let this program open a window?', command: cmd, options: ['Open It'], note: 'You can use it like any app. It can only change files in this project folder, and has no internet. Close its window to end it.' });
   if (no) return no.text === NOT_NOW || no.text.startsWith('Error') ? no : { ...no, text: `${no.text} Its window was not opened. That says nothing about the code: a window can only open when the person allows it. Do not change the code because of it, and do not run it again unless they ask.` };
+  if (await borrowed.check()) { const text = 'This window was not opened. Whoever started Patchling Code may control this Mac or see its screen, and a program with a window would get the same right. The person can run it in Terminal themselves. It is not a mistake in the code.'; touch(item, { state: 'failed', result: text }); return { text }; }
   doing(c, 'Opening the window'); return more.start(c, cmd, item, { window: true, hide: hidden(c.cfg) });
 }
 // Files a command changed can be undone like any other change.

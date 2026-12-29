@@ -64,6 +64,7 @@ struct SettingsView: View {
                     ForEach([60.0, 180, 600, 1800], id: \.self) { Text($0 == 60 ? "1 minute" : "\(Int($0 / 60)) minutes").tag($0) }
                     if ![60.0, 180, 600, 1800].contains(s.settings.idleSeconds) { Text("\(Int(s.settings.idleSeconds)) seconds").tag(s.settings.idleSeconds) }
                 }
+                HandsSection(store: store, settings: s.settings)
                 Section {
                     ForEach(s.folders.filter { !$0.allowed.isEmpty }) { f in
                         LabeledContent(f.name) { HStack { Text(f.allowed.joined(separator: "\n")).font(.callout.monospaced()).lineLimit(6); Button("Forget") { Task { await store.send("forget-commands", ["folder": f.path]) } } } }

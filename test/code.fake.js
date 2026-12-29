@@ -8,7 +8,7 @@ import { HOME, settings } from '../src/config.js';
 import { unload } from '../src/model.js';
 import * as C from '../src/code/chat.js';
 
-export const bin = path.join(HOME, 'bin'); fs.mkdirSync(bin, { recursive: true });
+export const bin = path.join(HOME, `bin-${process.pid}`); fs.mkdirSync(bin, { recursive: true }); // its own for each test file, because they run at the same time
 fs.writeFileSync(path.join(bin, 'fake.gguf'), 'x');
 // Streams the next answer of plan.json, a few letters at a time, and writes down what it was sent.
 fs.writeFileSync(path.join(bin, 'llama-server'), `#!/usr/bin/env node

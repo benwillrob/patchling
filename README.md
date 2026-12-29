@@ -229,6 +229,8 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **It is contained.** Commands run in a macOS sandbox: they can only write in the project folder, cannot read the rest of your home folder, and have no internet unless you allow it. A program that opens a window, such as a game, gets a button first and then runs in the same sandbox. A rule such as `Read(.env)` hides a file from the model completely. Before it starts, Patchling Code keeps a snapshot, so **Undo** and **Go Back** also cover what commands changed.
 
+**It can use your other apps**, if you switch that on in Settings. It clicks, types and picks menus in an app you allow, while you keep working and your pointer stays yours. It asks before it uses an app, and every time before it sends, buys or deletes something. A bar on screen shows when it happens, with a Stop button. It never uses Terminal, Finder, System Settings, developer tools, password apps or finance apps, and never fills in passwords. It reads the names of what a window shows instead of pictures, so a small model without eyes can do it. Games and other windows that describe nothing to macOS do not work.
+
 **What you may know from Claude Code** works here too: 27 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
 
 **In the terminal**, after `npm link` in this folder:
@@ -252,6 +254,7 @@ Both apps can be open together. They share downloaded models and take turns, so 
 ## The code
 
 - `mac/`: Patchling's window in SwiftUI. `mac/code/`: Patchling Code's window.
+- `mac/hands/`: the small helper that uses other apps. It is a program of its own, so nothing a model writes gets that right.
 - `src/`: the engine, a small Node server without dependencies that each app starts on 127.0.0.1. `agent.js` runs the steps of a fix, `sandbox.js` contains commands, `model.js` manages memory, `shop.js` is the model shop.
 - `src/code/`: Patchling Code's engine. `chat.js` runs a conversation, `map.js` makes the project map, `edits.js` applies edits, `snap.js` keeps snapshots, `cli.js` is the terminal version.
 - `npm test` runs the tests. No model is needed for them.

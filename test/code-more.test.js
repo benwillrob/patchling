@@ -18,6 +18,7 @@ import { closeAll } from '../src/code/mcp.js';
 import { isPrivate, checkUrl, results, toText, page } from '../src/code/web.js';
 import { tasksOf, stopTasks } from '../src/code/tasks.js';
 import { runIn, reachable } from '../src/sandbox.js';
+import { borrowed } from '../src/code/hands.js';
 const put = (dir, f, t, mode) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t, { mode }); };
 const wait = async (ok, ms = 8000) => { for (const t = Date.now(); !ok(); ) { if (Date.now() - t > ms) throw new Error('waited too long'); await new Promise((r) => setTimeout(r, 25)); } };
 const last = (c) => c.items.at(-1);
@@ -140,7 +141,7 @@ test('the terminal version answers, asks and goes on with a chat', async () => {
   for (const f of fs.readdirSync(bin)) fs.copyFileSync(path.join(bin, f), path.join(home, 'bin', f)); const env = { ...process.env, PATCHLING_HOME: home, PATCHLING_CODE_PORT: String(port), PATCHLING_CODE_ALONE: '1', PATCHLING_TURNS: path.join(home, 'turn'), NODE_TEST_CONTEXT: '' };
   fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ model: settings.model, memoryCapGB: settings.memoryCapGB, idleSeconds: 60, maxSteps: 60, maxContext: 32000 }));
   const run = (args, input = '') => new Promise((ok) => { const c = spawn(process.execPath, [cli, ...args], { cwd: p.dir, env }); let out = '', err = ''; c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (err += d)); c.on('exit', (code) => ok({ code, out, err })); if (typeof input === 'string') c.stdin.end(input); else input(c, () => out); });
-  assert.match((await run(['--help'])).out, /--output-format/); assert.equal((await run(['--nope'])).code, 2); const planFile = path.join(path.dirname(bin), 'bin', 'plan.json');
+  assert.match((await run(['--help'])).out, /--output-format/); assert.equal((await run(['--nope'])).code, 2); const planFile = path.join(bin, 'plan.json');
   const steps = (...x) => { plan(...x); fs.copyFileSync(planFile, path.join(home, 'bin', 'plan.json')); };
   steps({ calls: [FIX] }, { say: 'All fixed.' }); let r = await run(['-p', 'fix sum', '--mode', 'edits', '--output-format', 'json']); const j = JSON.parse(r.out); assert.equal(j.result, 'All fixed.', r.err); assert.deepEqual(j.changed, ['sum.js']); assert.match(p.read('sum.js'), /a \+ b/);
   steps({ calls: [['run', { command: 'npm test' }]] }, { say: 'x' }); r = await run(['-p', 'test it']); assert.equal(r.code, 0); // nobody there to say yes, so it was not run
@@ -167,6 +168,7 @@ test('it only says Thinking while the model really thinks', async () => {
   plan({ wait: 150, slow: 1, thought: 'Hm.', say: 'Hello to you there.' }); assert.deepEqual(await watch(), ['Reading the chat', 'Thinking', 'Writing']);
 });
 test('a program that opens a window gets a button, and the model is told what really happened', async () => {
+  borrowed.check = async () => false;
   // It ends like a real one does in the sandbox the first time, and stays open once it was allowed.
   const files = { ...FILES, 'game.sh': '# uses pygame\nif [ -f ran ]; then echo ready; sleep 3.6; echo clicked wrong >&2; sleep 30; fi\ntouch ran\nkill -ABRT $$\n', 'plain.sh': 'kill -ABRT $$\n' };
   const p = project('window', files), c = C.create(p.dir); C.setMode(c.id, 'auto');
@@ -174,6 +176,8 @@ test('a program that opens a window gets a button, and the model is told what re
   assert.deepEqual(q.map((x) => [x.kind, x.options, x.always]), [['window', ['Open It'], undefined]]); assert.match(told(), /Its window is open now, as b\d+\..*Do not start it again[^]*ready/); assert.equal(tasksOf(c.id).at(-1).state, 'running');
   // What it prints while it is used reaches the model with the next message.
   await new Promise((r) => setTimeout(r, 900)); plan({ say: 'I see.' }); await talk(c, 'it does nothing'); assert.match(told(), /While the person used the window of b\d+ \(sh game\.sh\)[^]*clicked wrong[^]*it does nothing/); stopTasks();
+  // When this engine was started by something that may control the Mac, a window would get that right too, so none is opened.
+  borrowed.check = async () => true; fs.rmSync(path.join(p.dir, 'ran')); plan({ calls: [['run', { command: 'sh game.sh', window: true }]] }, { say: 'x' }); await talk(c, 'now?'); assert.match(told(), /would get the same right/); assert.ok(!fs.existsSync(path.join(p.dir, 'ran'))); fs.writeFileSync(path.join(p.dir, 'ran'), ''); borrowed.check = async () => false;
   // No is no, and is not taken for a mistake in the code. It is asked every time, whatever is allowed.
   fs.rmSync(path.join(p.dir, 'ran')); plan({ calls: [['run', { command: 'sh game.sh', window: true }]] }, { say: 'x' }); q = await talk(c, 'again', () => 'no'); assert.equal(q.length, 1); assert.match(c.messages.filter((m) => m.role === 'tool').at(-1).content, /says nothing about the code/); assert.ok(!fs.existsSync(path.join(p.dir, 'ran')));
   assert.equal(decide('auto', 'run', { command: 'make', window: true }, ['make']), 'ask'); assert.equal(decide('plan', 'run', { command: 'make', window: true }), 'planning');

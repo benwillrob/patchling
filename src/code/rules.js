@@ -21,6 +21,7 @@ export const drastic = (cmd) => /(^|[\s;&|(])(rm\s+(-\w*[rf]|--(force|recursive)
 function usual(mode, name, a, allowed) {
   if (['edit_file', 'write_file'].includes(name)) return mode === 'plan' ? 'planning' : mode === 'ask' ? 'ask' : 'yes';
   if (['web_fetch', 'web_search', 'mcp'].includes(name)) return a.known ? 'yes' : 'ask'; // these leave this Mac
+  if (name === 'computer') return mode === 'plan' ? 'planning' : a.known ? 'yes' : 'ask';
   if (name !== 'run') return 'yes';
   const cmd = String(a.command || '').trim();
   if (a.internet || a.window) return mode === 'plan' ? 'planning' : 'ask'; // every time, whatever the mode

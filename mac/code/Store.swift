@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct Chat: Decodable, Identifiable, Equatable {
-    var id: String, folder: String, title: String, updated: Double, mode: String, status: String, doing: String, canUndo: Bool, loop: String
+    var id: String, folder: String, title: String, updated: Double, mode: String, status: String, doing: String, canUndo: Bool, loop: String, using: String
     var name: String { title.isEmpty ? "New chat" : title }
     var folderName: String { (folder as NSString).lastPathComponent }
     var symbol: String { ["working": "hammer", "asking": "hand.raised"][status] ?? "bubble.left" }
@@ -54,7 +54,7 @@ struct EngineState: Decodable {
         var total: Double
         var problem: String
     }
-    struct Settings: Decodable { var memoryCapGB: Double, mode: String, think: Bool, idleSeconds: Double, style: String, custom: String }
+    struct Settings: Decodable { var memoryCapGB: Double, mode: String, think: Bool, idleSeconds: Double, style: String, custom: String, computer: Bool, apps: [App]; struct App: Decodable, Identifiable, Equatable { var id: String, name: String } }
     struct Folder: Decodable, Identifiable, Equatable { var path: String, name: String, there: Bool, allowed: [String]; var id: String { path } }
     var model: Model, caffeine: Bool, room: Room, download: Download, maxMemoryGB: Double, comfortGB: Double, leastGB: Double, settings: Settings, folders: [Folder], chats: [Chat]
 }
@@ -132,6 +132,7 @@ enum Selection: Hashable { case chat(String), models }
         let before = Set(asking.map(\.id))
         if let s: EngineState = try? await call("state") { state = s }
         // Someone who is doing something else sees in the Dock that a chat needs an answer.
+        HandsBar.shared.show(chats.first { !$0.using.isEmpty })
         NSApp.dockTile.badgeLabel = asking.isEmpty ? nil : String(asking.count)
         if !NSApp.isActive, asking.contains(where: { !before.contains($0.id) }) { NSApp.requestUserAttention(.informationalRequest) }
     }
