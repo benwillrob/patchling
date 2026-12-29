@@ -9,7 +9,7 @@ import { HOME } from './config.js';
 // "experts" models read only a slice, so they write faster than their size suggests.
 // Each one is pinned to an exact version, and every large file is checked after download.
 export const MODELS_DIR = path.join(HOME, 'models');
-const HUB = process.env.PATCHLING_HUB || 'https://huggingface.co';
+export const HUB = process.env.PATCHLING_HUB || 'https://huggingface.co';
 const GB = 1024 ** 3;
 export const CATALOG = [
   { id: 'lfm2.5-8b', name: 'LFM2.5 8B', match: /lfm2\.5-8b/i, repo: 'mlx-community/LFM2.5-8B-A1B-MLX-4bit', rev: '146590a491db88581884033023f51f6b49a27b89', format: 'MLX', arch: 'lfm2_moe', bytes: 4782170763, experts: 32, used: 4, note: 'Small and very quick, but its maker publishes no bug-fixing scores. Try it on simple bugs.' },
@@ -18,8 +18,8 @@ export const CATALOG = [
   { id: 'qwen3-coder-30b', name: 'Qwen3 Coder 30B', match: /qwen3.coder.*30b/i, repo: 'mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit', rev: '6e302ea604ad9ab206367e2c501d1571023e7b6d', format: 'MLX', arch: 'qwen3_moe', bytes: 17195773167, experts: 128, used: 8, note: 'Made for code and quick for its size, but needs a lot of memory.' },
 ].map((m) => ({ ...m, sizeGB: m.bytes / GB }));
 
-const SPARE = 5 * GB; // always left free on the disk
-const freeDisk = () => { fs.mkdirSync(MODELS_DIR, { recursive: true }); const s = fs.statfsSync(MODELS_DIR); return s.bavail * s.bsize; };
+export const SPARE = 5 * GB; // always left free on the disk
+export const freeDisk = () => { fs.mkdirSync(MODELS_DIR, { recursive: true }); const s = fs.statfsSync(MODELS_DIR); return s.bavail * s.bsize; };
 
 // Models not installed yet that fit this Mac and clearly beat the speed of what it would use now.
 export function quicker(judged, installed, { maxGB, reference, disk = freeDisk() }) {
@@ -63,20 +63,23 @@ function open(url, headers, signal, hops = 0) {
 export function startDownload(id, token = '') {
   const m = CATALOG.find((x) => x.id === id);
   if (!m) throw new Error('Unknown model.');
+  return fetchModel(m, token);
+}
+export function fetchModel(m, token = '') {
   if (stop) throw new Error('Another model is still downloading.');
   if (freeDisk() < m.bytes + SPARE) throw new Error('There is not enough free disk space for this model.');
   key = /^hf_[A-Za-z0-9]+$/.test(token) ? token : '';
-  stop = new AbortController(); Object.assign(download, { id, name: m.name, done: 0, total: m.bytes, problem: '' });
+  stop = new AbortController(); Object.assign(download, { id: m.id, name: m.name, done: 0, total: m.bytes, problem: '' });
   return get(m, stop.signal).then(() => { download.id = null; }, (e) => { download.problem = stop.signal.aborted ? '' : e.message; download.id = null; }).finally(() => { stop = null; key = ''; });
 }
 
 async function get(m, signal) {
   const list = await fetch(`${HUB}/api/models/${m.repo}/revision/${m.rev}?blobs=true`, { signal, headers: auth() });
   if (!list.ok) throw new Error('Could not reach the model site. Check your connection.');
-  const files = (await list.json()).siblings.filter((f) => (m.file ? f.rfilename === m.file : /^[\w.-]+\.(safetensors|json|jinja|txt|model)$/.test(f.rfilename)));
+  const files = (await list.json()).siblings.filter((f) => (m.files ? m.files.includes(f.rfilename) : m.file ? f.rfilename === m.file : /^[\w.-]+\.(safetensors|json|jinja|txt|model)$/.test(f.rfilename)));
   if (!files.length) throw new Error('The model files were not found.');
-  const part = path.join(MODELS_DIR, `.${m.id}.part`), dir = path.join(MODELS_DIR, m.repo.split('/')[1]);
-  fs.mkdirSync(part, { recursive: true });
+  const part = path.join(MODELS_DIR, `.${m.part || m.id}.part`), dir = m.dir || path.join(MODELS_DIR, m.repo.split('/')[1]);
+  fs.mkdirSync(part, { recursive: true }); fs.mkdirSync(path.dirname(dir), { recursive: true });
   download.total = files.reduce((n, f) => n + (f.size || 0), 0);
   let before = 0;
   for (const f of files) { await one(m, f, path.join(part, f.rfilename), before, signal); before += f.size || 0; download.done = before; }

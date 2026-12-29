@@ -11,7 +11,8 @@ import { PER_TOKEN, weightsGB, smallestGB, comfortableGB } from './memory.js';
 import { measured } from './measured.js';
 import * as library from './library.js';
 import { bench, startBench, cancelBench } from './bench.js';
-import { download, startDownload, cancelDownload, checkToken } from './suggest.js';
+import { download, startDownload, fetchModel, cancelDownload, checkToken } from './suggest.js';
+import { browse, pick } from './shop.js';
 import * as A from './account.js';
 import { awake, setAwake } from './caffeine.js';
 
@@ -34,6 +35,8 @@ const api = {
   },
   'POST cancel-benchmark': () => cancelBench(),
   'POST get-model': (_, b) => { startDownload(b.id, String(b.token || '')); }, // runs on; state reports progress
+  'GET shop': (q) => browse(q.search, q.count),
+  'POST get-from-shop': async (_, b) => { fetchModel(await pick(String(b.id), String(b.file)), String(b.token || '')); },
   'POST check-claude': (_, b) => checkKey(String(b.key || '')),
   'POST use-claude': (_, b) => { if (b.key) useKey(String(b.key)); else forgetKey(); },
   'POST check-token': (_, b) => checkToken(String(b.token || '')),

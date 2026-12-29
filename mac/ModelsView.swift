@@ -22,6 +22,7 @@ struct ModelsView: View {
     @State private var overview: Overview?
     @State private var error: String?
     @State private var closing = false
+    @State private var tab = ModelsTab.mine
     private var cap: String { (store.state?.settings.memoryCapGB ?? 8).formatted() }
 
     // Anything here changing means the list needs loading again.
@@ -33,7 +34,12 @@ struct ModelsView: View {
 
     var body: some View {
         Group {
-            if let o = overview {
+            if tab == .shop {
+                let d = store.state?.download
+                ShopView(using: store.state?.model.id ?? "", limitGB: store.state?.settings.memoryCapGB ?? 8, downloading: d?.id, done: d?.done ?? 0, total: d?.total ?? 0, problem: d?.problem ?? "",
+                         load: { try await store.call("shop", query: ["search": $0, "count": String($1)]) }, get: { await store.send("get-from-shop", ["id": $0, "file": $1, "token": HuggingFaceKey.read() ?? ""]) },
+                         cancel: { await store.send("cancel-model", [:]) }, use: { await store.send("use", ["id": $0]) })
+            } else if let o = overview {
                 List {
                     Section { advice(o).padding(.vertical, 8) } header: { Text("\(o.chip), \(o.memoryGB) GB memory") }
                     benchmark(o)
@@ -47,6 +53,7 @@ struct ModelsView: View {
         }
         .navigationTitle("Models").navigationSubtitle(store.state.map { "Using \($0.model.name)" } ?? "")
         .toolbar {
+            ToolbarItem(placement: .principal) { Picker("Models", selection: $tab) { ForEach(ModelsTab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden() }
             ToolbarItem { Button("Close Other Apps", systemImage: "xmark.app") { closing = true }.help("Quit other apps to free memory and speed up fixes") }
             ToolbarItem { Button("Reload", systemImage: "arrow.clockwise") { Task { await load() } } }
         }

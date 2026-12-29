@@ -80,28 +80,27 @@ export function place(text, old, fresh) {
   return { error: `old_text is not in the file.${best < 0 ? ' Nothing in this file is like it, so this is the wrong file.' : ` The closest lines are:\n${lines.slice(Math.max(0, best - 1), best + Math.min(want.length, 20) + 1).join('\n').slice(0, 2000)}\nCopy old_text from these lines.`}` };
 }
 
-export async function callTool(dir, name, a, signal, maxChars = 12000) {
-  const repo = path.join(dir, 'repo');
+export async function callTool(dir, name, a, signal, maxChars = 12000, { repo = path.join(dir, 'repo'), list = listGit } = {}) {
   let real = '';
   if (a?.path && ['show_code', 'read_file', 'edit_file', 'search', 'list_files'].includes(name)) {
     const { rel, real: at } = safePath(repo, a.path);
-    if (['show_code', 'read_file'].includes(name) && !a.name && fs.existsSync(at) && fs.statSync(at).isDirectory()) return `${rel} is a folder. It holds:\n${await runTool(dir, repo, 'list_files', { path: rel }, signal, maxChars)}`;
+    if (['show_code', 'read_file'].includes(name) && !a.name && fs.existsSync(at) && fs.statSync(at).isDirectory()) return `${rel} is a folder. It holds:\n${await runTool(dir, repo, 'list_files', { path: rel }, signal, maxChars, list)}`;
     if (!fs.existsSync(at)) {
-      const files = (await exec('git', ['ls-files', '-co', '--exclude-standard'], { cwd: repo, signal })).stdout.split('\n').filter(Boolean);
+      const files = await list(repo, '.', signal);
       const m = realFile(files, rel);
       if (name === 'search') { a.path = m.file || '.'; real = `There is no ${rel}. Searched ${m.file || 'the whole repo'}.\n`; }
       else if (name === 'list_files' || !m.file) throw missing(rel, m.file ? [m.file] : name === 'list_files' ? [...new Set(files.map((f) => path.dirname(f)))].filter((d) => d !== '.').slice(0, 12) : m.near);
       else { a.path = m.file; real = `There is no ${rel}. This is ${m.file}.\n`; }
     }
   }
-  return real + await runTool(dir, repo, name, a, signal, maxChars);
+  return real + await runTool(dir, repo, name, a, signal, maxChars, list);
 }
-async function runTool(dir, repo, name, a, signal, maxChars) {
+const listGit = async (repo, rel, signal) => (await exec('git', ['ls-files', '-co', '--exclude-standard', '--', rel], { cwd: repo, signal })).stdout.split('\n').filter(Boolean);
+async function runTool(dir, repo, name, a, signal, maxChars, list) {
   switch (name) {
     case 'list_files': {
       const { rel } = safePath(repo, a.path || '.');
-      const r = await exec('git', ['ls-files', '-co', '--exclude-standard', '--', rel], { cwd: repo, signal });
-      const files = r.stdout.split('\n').filter(Boolean);
+      const files = await list(repo, rel, signal);
       return files.slice(0, 200).join('\n') + (files.length > 200 ? `\n... ${files.length - 200} more. Pass a folder to narrow it.` : '') || 'No files.';
     }
     case 'search': {
@@ -115,8 +114,7 @@ async function runTool(dir, repo, name, a, signal, maxChars) {
     case 'show_code': {
       if (!a.name && !a.path) throw new Error('Give a function name, or a path and line.');
       const rel = a.path ? safePath(repo, a.path).rel : undefined;
-      const r = await exec('git', ['ls-files', '-co', '--exclude-standard'], { cwd: repo, signal });
-      return show(repo, r.stdout.split('\n').filter(Boolean), { path: rel, line: a.line, name: a.name }, { max: Math.min(9000, maxChars) });
+      return show(repo, await list(repo, '.', signal), { path: rel, line: a.line, name: a.name }, { max: Math.min(9000, maxChars) });
     }
     case 'read_file': {
       const { real } = safePath(repo, a.path);

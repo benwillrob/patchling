@@ -8,6 +8,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { exec } from './exec.js';
 import { afterAwake, awakeMs } from './awake.js';
 import { settings, modelPath, HOME } from './config.js';
+import { take, give, taken } from './turns.js';
 
 let stopReason = '', loaded = '', proc = null, port = 0, ready = null, idleTimer = null, busy = 0;
 export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
@@ -42,6 +43,10 @@ function templateOf(model) {
   try { const t = JSON.parse(fs.readFileSync(path.join(model, 'tokenizer_config.json'), 'utf8')).chat_template; return typeof t === 'string' ? t : ''; } catch { return ''; }
 }
 
+// Patchling Code works out itself how long a conversation fits, because a chat needs all the room there is.
+export const app = { name: 'Patchling', room: null };
+const roomFor = (model) => app.room?.(model) || 0;
+
 async function start(model) {
   const capGB = settings.memoryCapGB;
   const gguf = model.endsWith('.gguf') || /\/blobs\/sha256-/.test(model);
@@ -65,7 +70,7 @@ main()`;
   stopReason = '';
   const log = fs.openSync(path.join(HOME, 'model.log'), 'w');
   // GGUF models run in llama.cpp. Memory mapping is off so the usage we measure is the real figure.
-  const context = contextFor(weightsGB(model), capGB, settings.maxContext); stats.context = gguf ? context : null; // llama.cpp fixes this when it loads
+  const context = roomFor(model) || contextFor(weightsGB(model), capGB, settings.maxContext); stats.context = gguf ? context : null; // llama.cpp fixes this when it loads
   const template = gguf ? '' : switchable(templateOf(model));
   sameText = !!template && keepsThinking(template);
   const p = gguf ? spawn('/usr/bin/nice', ['-n', '10', 'llama-server', '-m', model, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-webui', '--jinja',
@@ -76,7 +81,7 @@ main()`;
   fs.closeSync(log);
   proc = p;
   p.on('error', () => {});
-  p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; } });
+  p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; give(); } });
   watch(p); watchUsage(p);
   for (let i = 0; i < 240; i++) {
     if (proc !== p) throw new Error('The model stopped while loading. See ' + path.join(HOME, 'model.log'));
@@ -116,23 +121,27 @@ async function watch(p) {
 export function unload() {
   clearTimeout(idleTimer);
   const p = proc; proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0;
-  p?.kill('SIGKILL');
+  p?.kill('SIGKILL'); give();
 }
 
-export async function chat(messages, tools, { signal, maxTokens = 3000, think = true, model = modelPath() } = {}) {
+export async function chat(messages, tools, { signal, maxTokens = 3000, think = true, model = modelPath(), onDelta = null, choice = '' } = {}) {
   clearTimeout(idleTimer); busy++;
   try {
     if (loaded !== model && proc) unload();
     loaded = model;
+    // Only one of the two apps has a model loaded at a time.
+    try { while (!proc && !ready && !take(app.name)) { if (signal?.aborted) throw new Error('stopped'); stats.waitingFor = taken(); await sleep(1000); } } finally { stats.waitingFor = ''; }
     ready ??= start(model).catch((e) => { ready = null; throw e; });
     await ready;
     if (signal?.aborted) throw new Error('stopped');
     stats.state = 'working';
     const t = awakeMs(); stepPeak = 0;
-    const r = await post({ messages: sameText ? asSeen(messages) : messages, tools, max_tokens: maxTokens, temperature: 0.6, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, reasoning_effort: think ? 'medium' : 'low', ...(sameText && { preserve_thinking: true }) } }, signal);
+    const r = await post({ messages: sameText ? asSeen(messages) : messages, tools, ...(choice && { tool_choice: choice }), max_tokens: maxTokens, temperature: 0.6, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, reasoning_effort: think ? 'medium' : 'low', ...(sameText && { preserve_thinking: true }) } }, signal, onDelta);
     stats.tokensPerSecond = Math.round((r.usage.completion_tokens / Math.max(0.5, (awakeMs() - t) / 1000)) * 10) / 10;
     return { message: r.choices[0].message, finish: r.choices[0].finish_reason, usage: r.usage, seconds: (awakeMs() - t) / 1000, peakGB: Math.max(stepPeak, stats.memoryGB) };
   } catch (e) {
+    // llama.cpp stops writing as soon as a streamed answer is hung up on, so it can stay loaded.
+    if (signal?.aborted && onDelta && proc && stats.state === 'working' && /\.gguf$|\/blobs\//.test(model)) throw new Error('stopped');
     // The model server keeps working on abandoned requests, so a failed one means a restart.
     // The connection drops a moment before the process is reported gone; give it time, or a crash looks like a network blip.
     for (let i = 0; i < 10 && proc && !signal?.aborted; i++) await sleep(100);
@@ -151,9 +160,11 @@ function lastError() {
 }
 
 // Plain http rather than fetch: reading a long prompt can take minutes before the first byte.
-function post(body, signal) {
+function post(body, signal, onDelta) {
+  if (onDelta) body = { ...body, stream: true, stream_options: { include_usage: true } };
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path: '/v1/chat/completions', method: 'POST', headers: { 'content-type': 'application/json' }, signal }, (res) => {
+      if (onDelta && /event-stream/.test(res.headers['content-type'] || '')) return void gather(res, onDelta).then(resolve, reject);
       let s = ''; res.setEncoding('utf8').on('data', (d) => (s += d)).on('error', reject).on('end', () => {
         try { const j = JSON.parse(s); j.choices ? resolve(j) : reject(new Error('Model error: ' + s.slice(0, 300))); } catch { reject(new Error('Model error: ' + s.slice(0, 300))); }
       });
@@ -164,3 +175,28 @@ function post(body, signal) {
   });
 }
 process.on('exit', () => proc?.kill('SIGKILL'));
+
+// Puts a streamed answer together again, and passes each new bit on as it arrives.
+export async function gather(res, onDelta) {
+  const m = { role: 'assistant', content: '' }, calls = []; let rest = '', finish = null, usage = null;
+  const line = (l) => {
+    if (!l.startsWith('data:')) return; const text = l.slice(5).trim(); if (!text || text === '[DONE]') return;
+    const j = JSON.parse(text); if (j.error) throw new Error('Model error: ' + String(j.error.message || JSON.stringify(j.error)).slice(0, 300));
+    if (j.usage) usage = j.usage;
+    const c = j.choices?.[0]; if (!c) return; if (c.finish_reason) finish = c.finish_reason;
+    const d = c.delta || {}, thought = d.reasoning_content ?? d.reasoning;
+    if (thought) { m.reasoning_content = (m.reasoning_content || '') + thought; onDelta({ thought }); }
+    if (d.content) { m.content += d.content; onDelta({ text: d.content }); }
+    for (const t of d.tool_calls || []) {
+      const at = t.index ?? calls.length, k = (calls[at] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
+      if (t.id) k.id = t.id; if (t.function?.name) k.function.name += t.function.name; if (t.function?.arguments) k.function.arguments += t.function.arguments;
+      onDelta({ call: k.function.name, args: k.function.arguments });
+    }
+  };
+  res.setEncoding('utf8');
+  for await (const d of res) { rest += d; const ls = rest.split('\n'); rest = ls.pop(); ls.forEach(line); }
+  if (rest) line(rest);
+  if (!finish) throw new Error('The model stopped in the middle of its answer.');
+  const real = calls.filter(Boolean); if (real.length) m.tool_calls = real.map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
+  return { choices: [{ message: m, finish_reason: finish }], usage: usage || { prompt_tokens: 0, completion_tokens: 0 } };
+}

@@ -4,5 +4,6 @@
   "description": "Fixes GitHub issues in the background with a small on-device model",
   "type": "module",
   "private": true,
-  "scripts": { "test": "PATCHLING_HOME=$(mktemp -d) node --test test/*.test.js", "app": "sh mac/build.sh" }
+  "bin": { "patchling-code": "src/code/cli.js" },
+  "scripts": { "test": "PATCHLING_HOME=$(mktemp -d) node --test test/*.test.js", "app": "sh mac/build.sh", "code": "sh mac/code/build.sh" }
 }

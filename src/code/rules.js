@@ -1,0 +1,33 @@
+import { suspicious } from '../tools.js';
+import { matches } from './custom.js';
+
+// What the model may do by itself. Every command runs in the sandbox whatever is decided here: it can only write in the
+// project folder, cannot read the rest of the home folder, and has no internet unless the person allowed it that time.
+export const MODES = ['ask', 'edits', 'plan', 'auto'];
+const LOOKING = /^(?:ls|pwd|cat|head|tail|wc|file|du|tree|stat|git (?:status|diff|log|show|blame|branch --show-current|ls-files|rev-parse))(?:\s+(?:[\w./@:=~^,+%*-]+|'[^'\n]*'))*$/;
+// Commands that only look are run with no right to write anything, so a mistake here cannot change a file either.
+export const onlyLooks = (cmd) => cmd.split(/\s*(?:&&|\|)\s*/).every((c) => LOOKING.test(c.trim()) && !/\s--(?:output|ext-diff|textconv)\b/.test(c)) && !/\|\||[;<>`$\n\\]/.test(cmd);
+
+// `rules` are the ones from settings files: what they forbid always counts, whatever else is allowed.
+export function decide(mode, name, a, allowed = [], rules = { deny: [], ask: [], allow: [] }) {
+  if (rules.deny.some((r) => matches(r, name, a))) return 'denied';
+  const say = usual(mode, name, a, allowed); if (say === 'planning') return say;
+  if (rules.ask.some((r) => matches(r, name, a))) return 'ask';
+  // A rule can never give a command the internet: that is asked every time.
+  return say === 'ask' && !(name === 'run' && (a.internet || suspicious(a.command) || drastic(String(a.command || '')))) && rules.allow.some((r) => matches(r, name, a, true)) ? (name === 'run' ? 'trusted' : 'yes') : say;
+}
+// What cannot be undone, or throws away a lot, is asked about even when it may work alone.
+export const drastic = (cmd) => /(^|[\s;&|(])(rm\s+(-\w*[rf]|--(force|recursive))|git\s+(reset\s+--hard|clean|checkout\s+(--\s|\.)|restore|push|branch\s+-D|stash\s+(drop|clear))|sudo|dd|mkfs\w*|shred|truncate|find\s[^|;&]*-delete|xargs\s+rm)\b/.test(` ${cmd}`) || /(^|[\s;&|(])(find\s[^|;&]*-delete|git\s+checkout\s+(--\s|\.))/.test(` ${cmd}`);
+function usual(mode, name, a, allowed) {
+  if (['edit_file', 'write_file'].includes(name)) return mode === 'plan' ? 'planning' : mode === 'ask' ? 'ask' : 'yes';
+  if (['web_fetch', 'web_search', 'mcp'].includes(name)) return a.known ? 'yes' : 'ask'; // these leave this Mac
+  if (name !== 'run') return 'yes';
+  const cmd = String(a.command || '').trim();
+  if (a.internet) return mode === 'plan' ? 'planning' : 'ask'; // every time, whatever the mode
+  if (onlyLooks(cmd)) return 'look';
+  if (mode === 'plan') return 'planning';
+  if (suspicious(cmd)) return 'ask';
+  if (allowed.includes(cmd)) return 'trusted';
+  if (drastic(cmd)) return 'ask';
+  return mode === 'auto' ? 'yes' : 'ask';
+}

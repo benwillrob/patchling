@@ -75,7 +75,7 @@ function readMLX(dir) {
 // Which model families the installed runners know, read from the runners themselves.
 const which = (b) => { try { return fs.realpathSync(execFileSync('/usr/bin/which', [b], { encoding: 'utf8' }).trim()); } catch { return null; } };
 let families;
-function runners() {
+export function runners() {
   if (families) return families;
   const llama = which('llama-server'), mlx = which('mlx_lm.server'); let lib = null, known = null;
   if (llama) for (const d of [path.join(path.dirname(llama), '../lib'), path.dirname(llama)]) try { const f = fs.readdirSync(d).find((x) => /^libllama(\.\d+)*\.dylib$/.test(x)); if (f) { lib = fs.readFileSync(path.join(d, f)); break; } } catch {}

@@ -7,6 +7,7 @@ import { JOBS, WORK, settings, readJSON, writeJSON } from './config.js';
 import * as github from './github.js';
 import { solve } from './agent.js';
 import { unload } from './model.js';
+import { taken } from './turns.js';
 import { related, commandFor, smallest } from './tests.js';
 import { runSandboxed } from './sandbox.js';
 import { exec } from './exec.js';
@@ -112,7 +113,7 @@ const onBattery = () => { try { return execFileSync('/usr/bin/pmset', ['-g', 'ba
 async function gate() {
   for (;;) {
     if (abort?.signal.aborted) throw new Error('stopped');
-    const why = worker.paused ? 'Paused' : settings.pluggedInOnly && onBattery() ? 'Waiting for power' : sysctl('kern.memorystatus_vm_pressure_level') >= 4 ? 'Waiting: your Mac is low on memory' : '';
+    const why = worker.paused ? 'Paused' : settings.pluggedInOnly && onBattery() ? 'Waiting for power' : sysctl('kern.memorystatus_vm_pressure_level') >= 4 ? 'Waiting: your Mac is low on memory' : taken() ? `Waiting for ${taken()} to finish` : '';
     worker.waiting = why;
     if (!why) return;
     unload(); await sleep(3000);

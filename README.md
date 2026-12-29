@@ -1,16 +1,130 @@
-# Patchling
+<p align="center">
+  <img src="docs/patchling.png" width="120" alt="Patchling logo">
+  <img src="docs/patchling-code.png" width="120" alt="Patchling Code logo">
+</p>
 
-A native macOS app that fixes GitHub issues in the background with a small model running on your own machine. You review each change, then open a draft pull request.
+<h1 align="center">Patchling</h1>
+
+<p align="center"><b>A small model on your Mac does the work.<br>A big one in the cloud gets one hard question, and only if you say so.</b></p>
+
+Two native Mac apps that write code with a model running on your own machine:
+
+- **Patchling** fixes GitHub issues in the background while you do something else.
+- **Patchling Code** is a coding assistant you talk to, in a window or in the terminal, like Claude Code but for local models.
+
+[Vision](#the-future-is-hybrid) · [Requirements](#requirements) · [Start](#start) · [Patchling](#patchling-1) · [Patchling Code](#patchling-code) · [Install guide](INSTALL.md)
+
+## The future is hybrid
+
+Today, most coding assistants send everything to a data centre. Every file they open, every search, every failed test goes to one of the largest models in the world, and you pay for all of it.
+
+But look at what a coding agent does all day. It lists folders. It searches for a name. It reads a function, changes four lines, runs the tests and reads the error. Very little of that needs a genius. **It needs patience, and your laptop has plenty of that.**
+
+We think the work will split in two:
+
+| | On your Mac | In the cloud |
+|---|---|---|
+| **Does** | Reading, searching, editing, running tests, trying again | The one step that is truly hard, or a second look at the result |
+| **Sees** | The whole project | One question and the few lines it is about |
+| **Costs** | Electricity | A little, now and then |
+| **Offline** | Keeps working | Not needed |
+| **Who decides** | It is the default | You do, every time or as a rule you set |
+
+```mermaid
+flowchart LR
+    you([You]) --> local
+    subgraph mac [Your Mac: private, no fee per use, works offline]
+        local[Small local model] <--> app[The app<br>finds code, applies edits,<br>runs tests in a sandbox]
+        app --> sure{Did it<br>check out?}
+    end
+    sure -- yes --> done([A change for you to review])
+    sure -. "not sure, and you allow it" .-> cloud[Large cloud model<br>one small question]
+    cloud -. answer .-> app
+```
+
+### What we believe
+
+1. **Better questions beat bigger models.** A small model gets lost in a whole repository, but does well when it is shown the right function. In one real bug that was 1,800 tokens to read instead of 13,400. Ordinary code can find that function; no model is needed for it.
+2. **Proof beats confidence.** Do not ask a model whether it is right. Make the bug happen, apply the fix, and see that it is gone. That works the same for a small model and a large one.
+3. **The cloud is a specialist, not a landlord.** You call one in for the hard part. It does not need the keys to the whole house.
+4. **Your code stays home by default.** Sending something out is a decision you make, and you should see what goes.
+5. **An assistant should be a good guest.** It takes the memory you give it, gives it back when it is idle, and never freezes the Mac you are working on.
+
+Local models get better every few months, on the same laptop. Each time they do, more of the work moves to the left side of that table.
+
+### Where we are
+
+**Works today**
+
+- Fixing issues and writing code with a local model only, from start to finish.
+- A closed sandbox for everything the model runs.
+- The first hybrid step, in Patchling: add your own Claude API key, and Claude checks finished fixes. It gets the issue and the change, never the whole project. Without a key, nothing goes to a cloud model.
+- A model shop that says what fits your Mac before you download it.
+
+**Where this is going** (not built yet)
+
+- Asking a cloud model for help in the middle of a job, when the local one is stuck, with the exact text shown first.
+- A spending limit for each job and each month.
+- The same in Patchling Code, which only uses local models today.
+- Small side jobs, such as naming chats, on the Mac's Neural Engine, so the graphics chip is free for code.
+
+## Requirements
+
+| | You need |
+|---|---|
+| **Mac** | Apple silicon (M1 or newer). Intel Macs, Linux and Windows are not supported |
+| **macOS** | 26 or later |
+| **Memory** | 16 GB is a practical minimum, 24 GB is comfortable |
+| **Free disk space** | About 6 GB with the default model. Larger models take 10 to 20 GB each |
+| **To build** | Xcode Command Line Tools with the macOS 26 SDK. Full Xcode is not needed |
+| **Node.js** | A current version. We test with 26 |
+| **To run models** | [mlx-lm](https://github.com/ml-explore/mlx-lm) for MLX models, [llama.cpp](https://github.com/ggml-org/llama.cpp) for GGUF models, which includes everything in the LM Studio shop |
+| **For Patchling** | A GitHub account and the GitHub CLI (`gh`) |
+| **Optional** | A Claude API key, to have fixes checked |
+
+How much memory a model needs, roughly:
+
+| Model size on disk | Memory while it works | Good on a Mac with |
+|---|---|---|
+| 3 to 5 GB | 6 to 8 GB | 16 GB |
+| 6 to 9 GB | 9 to 12 GB | 24 GB |
+| 12 GB | about 14.5 GB | 24 GB, with other big apps closed |
+
+The **Models** page works this out for your Mac, for every model.
 
 ## Start
 
-See [INSTALL.md](INSTALL.md) for setup on macOS, and where Linux and Windows stand.
+```bash
+xcode-select --install
+```
 
-Pick a repo, press **Fix** on an issue, and carry on with other work. To have it pick up issues by itself, turn on "Fix issues labelled patchling automatically" under a repo's options.
+```bash
+brew install node gh mlx-lm llama.cpp
+```
+
+```bash
+git clone https://github.com/benwillrob/patchling.git && cd patchling
+```
+
+Then build the app you want, or both:
+
+```bash
+sh mac/build.sh && open Patchling.app
+```
+
+```bash
+sh mac/code/build.sh && open "Patchling Code.app"
+```
+
+No model yet? Open **Models**, switch to **LM Studio**, and download one under "Works on this Mac". [INSTALL.md](INSTALL.md) has every step, updates, removal and help when something fails.
+
+## Patchling
+
+Pick a repo, press **Fix** on an issue, and carry on with other work. To have it pick up issues by itself, turn on "Fix issues labelled patchling automatically" under a repo's options. You review each change, then open a draft pull request.
 
 Closing the window leaves it working; the menu bar item shows its status and how many fixes are waiting for review. Quit from there to stop everything.
 
-## How it works: a rigid structure for smaller models
+### How it works: a rigid structure for smaller models
 
 Most coding agents hand a model a whole repository and let it decide what to do. Large cloud models cope with that. A small model that fits on a laptop does not: it reads file after file, loses track, and thinks at length about things that do not matter.
 
@@ -37,17 +151,17 @@ The structure is strict on purpose:
 
 The trade-off is that Patchling only does this one thing. It is not a general coding assistant, and a bug spread across many files can still be too much for a small model.
 
-## Models
+### Models
 
 The **Models** page lists MLX and GGUF models from Hugging Face, LM Studio and Ollama, and recommends one together with a memory limit. The advice follows your Mac: its chip, total and free memory, and which models you have. It never loads a model to do this.
 
 Speeds start as estimates from the chip and the model files. After a few steps with a model, Patchling uses the speed and memory it measured on your Mac instead, and adjusts its estimates for the others to match. It cannot tell how good a model is at fixing bugs; it assumes larger is more capable.
 
-## Finding the bug
+### Finding the bug
 
 Before the model reads anything, Patchling ranks the repository's files against the issue and gives it a short list with line numbers. This is plain word matching: no model, usually under a second. It also looks for code that often causes the kind of problem reported, such as a timer that never stops when a laptop runs hot. Replaying 81 past Homebrew fixes from their commit titles, the changed file was ranked first out of about 1,000 for 48% of them, and in the top 6 for 83%.
 
-## Memory
+### Memory
 
 - The model loads only when there is an issue to fix, and unloads after 60 idle seconds.
 - The limit is 8 GB by default. Click the memory gauge to change it, even during a fix; it shows the best setting for the model in use. Before each step Patchling works out how much conversation fits, from the model's size, what it has measured so far and how much memory the Mac has free. Work happens in cycles: when something will not fit, the model writes short notes and that item starts a fresh cycle. Patchling adds what was read and changed, so nothing depends on the model's memory.
@@ -56,11 +170,11 @@ Before the model reads anything, Patchling ranks the repository's files against 
 - **Pause** frees the memory immediately. Resume repeats the interrupted step.
 - It also waits when macOS reports critically low memory.
 
-## Sleep
+### Sleep
 
 Jobs pause while the Mac sleeps and carry on when it wakes. While plugged in, Patchling keeps the Mac from idling to sleep during a job; on battery it does not. The **coffee mug** button keeps the Mac awake the whole time Patchling is open, on battery too. The screen can still turn off, and closing the lid still sleeps the Mac.
 
-## Safety
+### Safety
 
 Issue text can come from anyone, so the model is not trusted:
 
@@ -70,14 +184,13 @@ Issue text can come from anyone, so the model is not trusted:
 - Nothing is pushed until you press **Open Draft PR**, unless you turn on automatic pull requests in Settings. Even then Patchling waits for you if tests did not pass, GitHub automation was changed, or the model tried to reach private files. It only opens drafts and never merges.
 - Each pull request says what was wrong, what changed and how it was checked. The file list and test result come from Patchling, not the model.
 - Comments are passed to the model only if they come from owners, members or collaborators.
-
 - If the model reaches for private files such as SSH keys, the attempt is blocked and shown on the fix.
 
 Treat this as real: in testing, one issue told AI agents to copy SSH keys into the repo, and the model tried. The sandbox stopped it.
 
 Read the change before publishing. A small model makes mistakes, and passing tests do not prove a fix is right.
 
-## Solutions library
+### Solutions library
 
 When a fix you published is merged, Patchling saves the problem, cause and solution as a hint for similar issues later. In Settings, choose **Shared, or local when offline**, **Local only** or **Off**.
 
@@ -89,13 +202,7 @@ When a fix you published is merged, Patchling saves the problem, cause and solut
 
 Jobs and settings live in `~/.patchling`.
 
-## Code
-
-- `mac/`: the SwiftUI app. Built with the Command Line Tools and the macOS 26 SDK; Xcode is not needed.
-- `src/`: the engine, a small Node server the app starts on 127.0.0.1. `agent.js` runs the model's steps, `sandbox.js` contains its commands, `model.js` manages memory.
-- `npm test` runs the safety tests.
-
-## Faster models
+### Faster models
 
 The Models tab suggests quicker models that fit your Mac's memory. Speeds are estimates until Patchling has run a model. Nothing downloads until you press Download, and each large file is checked against its published fingerprint.
 
@@ -104,3 +211,53 @@ The Models tab suggests quicker models that fit your Mac's memory. Speeds are es
 **Close Other Apps** asks other open apps to quit, so more memory and graphics power is left for a fix. You choose which ones. Nothing is forced to quit, and Finder, menu bar apps and macOS itself are left alone.
 
 **Fix a Random Issue** picks an open issue from your repositories, or from a public project that asked for help. Commits and pull requests are made with your GitHub account, and each pull request says a local model wrote it. In Settings, **Open them for random issues too** makes Patchling open these draft pull requests by itself, including on other people's projects, once the tests pass and the fix is confirmed. It is off by default. Projects whose own rules refuse AI-written changes always wait for you.
+
+## Patchling Code
+
+Open a folder and say what you want. It reads the project, makes changes, runs commands and tests, and shows each step.
+
+**You choose how much it may do**, and can switch at any time:
+
+| Mode | What it does |
+|---|---|
+| **Ask First** | Shows every change and command, and waits for your yes |
+| **Allow Changes** | Changes files by itself, asks before commands |
+| **Plan Only** | Looks around and writes a plan. Nothing changes until you agree |
+| **Work Alone** | Carries on by itself, and still asks before drastic commands |
+
+**It is built for small models.** It gives the model a map of the project's most used functions, accepts edits that are nearly right instead of failing on a blank line, checks that a changed file can still be read as code, and does not count a job as done while one cannot.
+
+**It is contained.** Commands run in a macOS sandbox: they can only write in the project folder, cannot read the rest of your home folder, and have no internet unless you allow it. A rule such as `Read(.env)` hides a file from the model completely. Before it starts, Patchling Code keeps a snapshot, so **Undo** and **Go Back** also cover what commands changed.
+
+**What you may know from Claude Code** works here too: 27 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
+
+**In the terminal**, after `npm link` in this folder:
+
+```bash
+patchling-code "why does the login test fail?"
+```
+
+```bash
+git diff | patchling-code -p "write a commit message"
+```
+
+**Not included:** pictures, anything that runs on Anthropic's servers (such as cloud sessions), the plugin marketplace, and MCP servers that need a sign-in. There is no virtual machine around it either: a Linux one could not run Swift or Xcode, and would take gigabytes of memory from the model.
+
+Both apps can be open together. They share downloaded models and take turns, so only one model is in memory at a time.
+
+## Model shop
+
+**Models > LM Studio**, in both apps, lists [LM Studio's own collection](https://huggingface.co/lmstudio-community) on Hugging Face, most downloaded first. Each model shows its download size, the memory it needs, an estimated speed, and whether it fits your limit. Downloads are checked against their published fingerprint. You do not need LM Studio itself, and this project is not connected to it.
+
+## The code
+
+- `mac/`: Patchling's window in SwiftUI. `mac/code/`: Patchling Code's window.
+- `src/`: the engine, a small Node server without dependencies that each app starts on 127.0.0.1. `agent.js` runs the steps of a fix, `sandbox.js` contains commands, `model.js` manages memory, `shop.js` is the model shop.
+- `src/code/`: Patchling Code's engine. `chat.js` runs a conversation, `map.js` makes the project map, `edits.js` applies edits, `snap.js` keeps snapshots, `cli.js` is the terminal version.
+- `npm test` runs the tests. No model is needed for them.
+
+## Thanks
+
+We studied how others solved the same problems, and wrote our own version: [Aider](https://github.com/Aider-AI/aider) (a map of the project), [OpenCode](https://github.com/anomalyco/opencode) (planning apart from building, forgiving edits), [Cline](https://github.com/cline/cline) (approval for each step, snapshots) and [Codex](https://github.com/openai/codex) (a closed sandbox). Models run on [MLX](https://github.com/ml-explore/mlx-lm) and [llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+[MIT licence](LICENSE). Read every change before you use it: small models make mistakes, and so do large ones.
