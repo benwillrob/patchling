@@ -245,7 +245,7 @@ async function loop(c, turnAt, files, most = settings.maxSteps) {
     if (!c.parent) for (const q of c.live.queue.splice(0)) { touch(q.item, { waiting: false }); c.messages.push({ role: 'user', content: q.text }); }
     await gate(c); await shorten(c);
     let r; try { r = await say(c, signal, early > 1); crashes = 0; } catch (e) {
-      if (signal.aborted || ++crashes > 2) throw e;
+      if (signal.aborted || e.broken || ++crashes > 2) throw e;
       put(c, { kind: 'note', text: `${e.message} Trying again.` }); if (e.memory) await shorten(c, true); continue;
     }
     const calls = r.calls;

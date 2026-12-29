@@ -9,6 +9,7 @@ import { exec } from './exec.js';
 import { afterAwake, awakeMs } from './awake.js';
 import { settings, modelPath, HOME } from './config.js';
 import { take, give, taken } from './turns.js';
+import { cannotLoad, whyNot } from './broken.js';
 
 let stopReason = '', loaded = '', proc = null, port = 0, ready = null, idleTimer = null, busy = 0;
 export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
@@ -146,8 +147,9 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
     // The model server keeps working on abandoned requests, so a failed one means a restart.
     // The connection drops a moment before the process is reported gone; give it time, or a crash looks like a network blip.
     for (let i = 0; i < 10 && proc && !signal?.aborted; i++) await sleep(100);
-    const died = !proc, tail = died ? lastError() : ''; unload();
+    const died = !proc, tail = died ? lastError() : '', bad = died && !stopReason ? whyNot(logNow()) : ''; unload();
     if (stopReason) throw Object.assign(new Error(`The model ${stopReason}.`), { memory: true });
+    if (bad) { cannotLoad(model, bad); throw Object.assign(new Error(`${bad}, so it cannot be used. Pick another one in Models.`), { broken: true }); }
     if (died && tail) throw Object.assign(new Error(`The model stopped: ${tail}`), { memory: /insufficient memory|out of memory|unable to allocate/i.test(tail) });
     throw e;
   } finally {
@@ -156,8 +158,9 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
   }
 }
 
+const logNow = () => { try { return fs.readFileSync(path.join(HOME, 'model.log'), 'utf8'); } catch { return ''; } };
 function lastError() {
-  try { return fs.readFileSync(path.join(HOME, 'model.log'), 'utf8').trim().split('\n').reverse().find((l) => /error|exception|insufficient|abort|allocate/i.test(l))?.slice(0, 200) || 'no reason given'; } catch { return ''; }
+  try { return logNow().trim().split('\n').reverse().find((l) => /error|exception|insufficient|abort|allocate/i.test(l))?.slice(0, 200) || 'no reason given'; } catch { return ''; }
 }
 
 // Plain http rather than fetch: reading a long prompt can take minutes before the first byte.

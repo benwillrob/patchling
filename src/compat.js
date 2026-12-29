@@ -8,6 +8,7 @@ import { measured } from './measured.js';
 import { installed } from './models.js';
 import { CATALOG, quicker } from './suggest.js';
 import { result } from './bench.js';
+import { broken } from './broken.js';
 
 // Judges models from their files alone. Nothing is loaded, so this takes a moment, not minutes.
 
@@ -57,10 +58,12 @@ export function readGGUF(file) {
     if (u32() !== 0x46554747) throw new Error('Not a GGUF file');
     u32(); const tensors = u64(), pairs = u64(), meta = {};
     for (let i = 0; i < pairs; i++) { const k = str(), v = value(u32()); if (v !== null) meta[k] = v; }
-    let images = false;
-    for (let i = 0; i < tensors; i++) { if (/^(v|mm)\./.test(str())) { images = true; break; } const d = u32(); pos += d * 8 + 12; }
+    let images = false, experts = false, layers = false;
+    for (let i = 0; i < tensors; i++) { const n = str(); if (/^(v|mm)\./.test(n)) { images = true; break; } if (/_exps\.weight$|\.ffn_down\.\d+\.weight$/.test(n)) experts = true; if (n === 'per_layer_token_embd.weight') layers = true; const d = u32(); pos += d * 8 + 12; }
     const arch = meta['general.architecture'], g = (k) => meta[`${arch}.${k}`];
-    return { arch, images, context: g('context_length'), experts: g('expert_count'), used: g('expert_used_count'), tools: /tools/.test(meta['tokenizer.chat_template'] || '') };
+    // Some models are handed out with their largest parts in files of another kind, for one special program.
+    const partial = !images && ((g('expert_count') > 1 && !experts) || (g('embedding_length_per_layer_input') > 0 && !layers));
+    return { arch, images, partial, context: g('context_length'), experts: g('expert_count'), used: g('expert_used_count'), tools: /tools/.test(meta['tokenizer.chat_template'] || '') };
   } finally { fs.closeSync(fd); }
 }
 // mlx-lm can only read tool calls written in a style it knows. Others load, but their calls are lost.
@@ -99,6 +102,7 @@ export function judge(m, f, { limitGB, contextTokens, runner, real, overheadGB, 
   if (m.problem) return { fit: 'no', reason: m.problem };
   if (!(m.format === 'GGUF' ? runner.llama : runner.mlx)) return { fit: 'no', reason: `Needs ${m.format === 'GGUF' ? 'llama.cpp' : 'mlx-lm'}, which is not installed` };
   if (!runner.knows(m.format, f.arch)) return { fit: 'no', reason: `Your ${m.format === 'GGUF' ? 'llama.cpp' : 'mlx-lm'} does not support this model type (${f.arch})` };
+  if (f.partial) return { fit: 'no', reason: 'Parts of this model are missing from its file' };
   if (f.images) return { fit: 'no', reason: 'Packaged with image parts that only Ollama can load' };
   if (!f.tools) return { fit: 'no', reason: m.source === 'Ollama' ? 'Its tool setup is not in the model file, so it only works inside Ollama' : 'Cannot use tools, which fixing code needs' };
   if (f.unreadable) return { fit: 'no', reason: 'mlx-lm cannot read its tool calls. A GGUF version may work' };
@@ -131,6 +135,7 @@ export async function overview({ usedGB = 0, limitGB = settings.memoryCapGB } = 
   const runner = runners(), rank = { good: 0, slow: 1, big: 2, no: 3 };
   const found = (await installed()).map((m) => {
     let f = {}; if (!m.problem) try { f = facts(m); } catch { m.problem = 'The model file could not be read'; }
+    m.problem ||= broken(m.id);
     // Figures from real fixes come first, then the benchmark, then an estimate.
     const own = measured(m.id), b = result(m.id);
     return { m, f, b, speed: own.speed || (b?.write ? { read: b.read, write: b.write } : null), overheadGB: own.overheadGB };
