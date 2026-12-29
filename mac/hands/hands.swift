@@ -1,8 +1,10 @@
 import AppKit
 import ApplicationServices
+import ScreenCaptureKit
 
 // The hands of Patchling Code: reads what the window of one app shows, and uses its controls, through macOS's own
-// accessibility interface. It takes no pictures of the screen and does not move the pointer.
+// accessibility interface. It does not move the pointer. For a model that can see, it can also take a picture of one
+// window, never of the whole screen. macOS has a right of its own for that, asked for only when it is first needed.
 //
 // It is a program of its own, so that the right to control apps belongs to it alone. Commands and programs that a model
 // writes run under Patchling Code, and would otherwise get that right too.
@@ -239,6 +241,17 @@ func about(_ url: URL?, _ name: String, _ id: String, _ on: Bool) -> [String: An
     for d in places { for f in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] where f.lowercased() == want + ".app" { let u = URL(fileURLWithPath: d + "/" + f); if let b = Bundle(url: u), let id = b.bundleIdentifier { return about(u, String(f.dropLast(4)), id, false) } } }
     throw Problem("There is no app called \"\(name)\". Open now: \(all.compactMap(\.localizedName).sorted().joined(separator: ", ")).")
 }
+// A picture of the front window of one program, also when something lies over it.
+@MainActor func see(_ pids: Set<pid_t>) async throws -> String {
+    guard CGPreflightScreenCaptureAccess() else { throw Problem("macOS does not allow it yet.") }; _ = NSApplication.shared
+    if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true { throw Problem("The Mac is locked, so no window can be looked at now. That says nothing about the program. Go on without it and tell the person.") }
+    func area(_ w: SCWindow) -> CGFloat { w.frame.width * w.frame.height }
+    let mine = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false).windows.filter { w in w.windowLayer == 0 && w.frame.width > 40 && w.frame.height > 40 && w.owningApplication.map { pids.contains($0.processID) } == true }
+    guard let w = mine.first(where: { $0.isActive }) ?? mine.filter(\.isOnScreen).max(by: { area($0) < area($1) }) ?? mine.max(by: { area($0) < area($1) }) else { throw Problem("It has no window open now.") }
+    let c = SCStreamConfiguration(), scale = min(2, 1200 / max(w.frame.width, w.frame.height)); c.width = Int(w.frame.width * scale); c.height = Int(w.frame.height * scale); c.showsCursor = false; c.ignoreShadowsSingleWindow = true
+    let i = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: c)
+    guard let d = NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:]) else { throw Problem("The picture could not be made.") }; return d.base64EncodedString()
+}
 var hands: [String: Hand] = [:]
 @MainActor func hand(_ id: String) async throws -> Hand {
     if let h = hands[id], !h.app.isTerminated { return h }
@@ -252,6 +265,11 @@ var hands: [String: Hand] = [:]
     let what = q["do"] as? String ?? "", n = (q["number"] as? NSNumber)?.intValue, text = q["text"] as? String ?? ""
     if what == "may" { return ["may": AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": q["ask"] as? Bool ?? false] as CFDictionary)] }
     if what == "find" { return try find(q["app"] as? String ?? "") }
+    if what == "maysee" { return ["may": CGPreflightScreenCaptureAccess() || (q["ask"] as? Bool == true && CGRequestScreenCaptureAccess())] }
+    if what == "see" {
+        if let p = q["pids"] as? [NSNumber] { return ["png": try await see(Set(p.map(\.int32Value)))] }
+        let id = q["id"] as? String ?? ""; guard let a = running().first(where: { $0.bundleIdentifier == id }) else { throw Problem("That app is not open. Look at it with the computer tool first.") }; return ["png": try await see([a.processIdentifier])]
+    }
     guard AXIsProcessTrusted() else { throw Problem("macOS does not allow it yet.") }
     let h = try await hand(q["id"] as? String ?? ""); var more: [String]?
     switch what {

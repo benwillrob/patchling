@@ -231,6 +231,8 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **It can use your other apps**, if you switch that on in Settings. It clicks, types and picks menus in an app you allow, while you keep working and your pointer stays yours. It asks before it uses an app, and every time before it sends, buys or deletes something. A bar on screen shows when it happens, with a Stop button. It never uses Terminal, Finder, System Settings, developer tools, password apps or finance apps, and never fills in passwords. It reads the names of what a window shows instead of pictures, so a small model without eyes can do it. Games and other windows that describe nothing to macOS do not work.
 
+**It can look at pictures** once you pick a vision model under Models. Your coding model asks a question about a picture in the project, or about the window of a program it started. The vision model takes its place in memory for a moment, answers in words, and your coding model carries on. So the two never need room at the same time. If your coding model can see by itself, pick that one and nothing is swapped. Small vision models read text and layout well, but get counts and exact places wrong, so their answers are treated as hints.
+
 **What you may know from Claude Code** works here too: 27 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
 
 **In the terminal**, after `npm link` in this folder:
@@ -243,7 +245,7 @@ patchling-code "why does the login test fail?"
 git diff | patchling-code -p "write a commit message"
 ```
 
-**Not included:** pictures, anything that runs on Anthropic's servers (such as cloud sessions), the plugin marketplace, and MCP servers that need a sign-in. There is no virtual machine around it either: a Linux one could not run Swift or Xcode, and would take gigabytes of memory from the model.
+**Not included:** pasting pictures into the chat, anything that runs on Anthropic's servers (such as cloud sessions), the plugin marketplace, and MCP servers that need a sign-in. There is no virtual machine around it either: a Linux one could not run Swift or Xcode, and would take gigabytes of memory from the model.
 
 Both apps can be open together. They share downloaded models and take turns, so only one model is in memory at a time.
 

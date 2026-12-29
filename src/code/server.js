@@ -19,6 +19,7 @@ import { asText, list as commandList } from './commands.js';
 import { stopTask } from './tasks.js';
 import { CUSTOM } from './custom.js';
 import { may, there } from './hands.js';
+import { getEyes, pickEyes, vision } from './eyes.js';
 
 const PORT = +process.env.PATCHLING_CODE_PORT || 4318;
 const same = (a) => { const x = Buffer.from(String(a || '')), y = Buffer.from(token); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -59,7 +60,10 @@ const api = {
   'POST delete': (_, b) => C.remove(b.id),
   'POST forget-folder': (_, b) => C.forgetFolder(String(b.folder || '')),
   'POST forget-commands': (_, b) => { const { [String(b.folder)]: gone, ...rest } = settings.allowed || {}; saveSettings({ allowed: rest }); },
-  'GET models': () => overview({ usedGB: stats.memoryGB }),
+  'GET models': async () => { const [all, see] = await Promise.all([overview({ usedGB: stats.memoryGB }), vision()]); return { ...all, vision: see }; },
+  // The model that looks at pictures. Nothing is picked until the person does it.
+  'POST use-eyes': (_, b) => pickEyes(String(b.id || '')),
+  'POST get-eyes': (_, b) => getEyes(String(b.id || '')),
   'POST use': async (_, b) => {
     const memoryCapGB = b.memoryCapGB === undefined ? settings.memoryCapGB : limitFrom(b.memoryCapGB);
     const m = (await overview({ limitGB: memoryCapGB })).models.find((x) => x.id === b.id);

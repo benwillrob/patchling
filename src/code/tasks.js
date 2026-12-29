@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { wrap } from '../sandbox.js';
 import { clip } from '../tools.js';
 
@@ -20,6 +20,9 @@ const get = (chat, id) => { const t = tasks.get(id); if (!t || t.chat !== chat) 
 export function outputOf(chat, id, max = 4000) { const t = get(chat, id), fresh = t.out.slice(t.read); t.read = t.out.length; return `${t.state === 'running' ? 'Still running.' : `It ended with code ${t.code}.`}\n${clip(fresh.trim(), max) || 'Nothing new was printed.'}`; }
 // What programs with a window printed while the person used them, such as an error after a click.
 export const news = (chat) => [...tasks.values()].filter((t) => t.chat === chat && t.window && t.out.slice(t.read).trim()).map((t) => `[While the person used the window of ${t.id} (${t.command}), it printed this. ${outputOf(chat, t.id, 2500)}]`).join('\n\n');
+// The programs with a window that are open now, and the processes that belong to one of them.
+export const windows = (chat) => [...tasks.values()].filter((t) => t.chat === chat && t.window && t.state === 'running');
+export const pidsOf = (t) => new Promise((ok) => execFile('/bin/ps', ['-axo', 'pid=,pgid='], (e, out) => ok(String(out || '').split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter(([, group]) => group === t.pid).map(([pid]) => pid))));
 export function stopTask(chat, id) { const t = get(chat, id); if (t.state === 'running') { t.state = 'stopped'; kill(t); } return t; }
 export function stopTasks(chat) { for (const t of [...tasks.values()]) if (!chat || t.chat === chat) { if (t.state === 'running') { t.state = 'stopped'; kill(t); } tasks.delete(t.id); } }
 process.on('exit', () => stopTasks());

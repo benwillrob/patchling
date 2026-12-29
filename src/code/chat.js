@@ -3,7 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { HOME, settings, saveSettings, modelPath, readJSON, writeJSON } from '../config.js';
-import { chat as model, stats, unload } from '../model.js';
+import { stats, unload } from '../model.js';
+import { answer as model, eyes, NONE, PICTURE } from './eyes.js';
 import { sizeOf, tokensIn, smallestGB, weightsGB } from '../memory.js';
 import { callTool, clip, safePath } from '../tools.js';
 import { runIn } from '../sandbox.js';
@@ -18,7 +19,7 @@ import { custom, trust, hook, hidden, nameOf } from './custom.js';
 import { agents, nested, skills } from './extras.js';
 import { connect, about as aboutTool } from './mcp.js';
 import { news, tasksOf, stopTasks } from './tasks.js';
-import { MORE, more, COMPUTER } from './more.js';
+import { MORE, more, COMPUTER, SEE } from './more.js';
 import { borrowed, release, there } from './hands.js';
 import { find as findCommand, note as rememberThis, shell } from './commands.js';
 
@@ -59,7 +60,7 @@ export const TOOLS = [
 ];
 // Two tools exist only in chats that have something for them, because every tool costs room.
 const [SKILL, MCP] = MORE.slice(-2);
-const toolsFor = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : [])]);
+const toolsFor = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : []), ...(eyes() && !c.parent ? [SEE] : [])]);
 
 // ---- What the person sees. Each thing in the chat has a number, and a version that goes up when it changes.
 
@@ -290,14 +291,14 @@ async function say(c, signal, words = false) {
 }
 // Some models write a tool call as plain text instead of making it.
 export function written(text = '') {
-  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); return [...TOOLS, SKILL, MCP, COMPUTER].some((t) => t.function.name === k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
+  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); return [...TOOLS, SKILL, MCP, COMPUTER, SEE].some((t) => t.function.name === k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
 }
 
 // ---- Tools
 
 export const one = (s, n = 90) => { const l = String(s ?? '').trim().split('\n'); return l[0].slice(0, n) + (l.length > 1 || l[0].length > n ? ' …' : ''); };
 export const label = (name, a = {}) => ({ list_files: `List ${a.path && a.path !== '.' ? a.path : 'files'}`, search: `Search “${one(a.pattern, 60)}”${a.path ? ` in ${a.path}` : ''}`, show_code: `Show ${a.name || `${a.path || 'code'}${a.line ? `:${a.line}` : ''}`}`,
-  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}`, computer: `Use ${one(a.app || 'an app', 40)}` })[name] || name;
+  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}`, see: `Look at ${one(a.picture || 'a picture', 60)}`, computer: `Use ${one(a.app || 'an app', 40)}` })[name] || name;
 
 async function use(c, call, turnAt, files, before, cutOff) {
   const name = call.function.name, signal = c.live.abort.signal; let a;
@@ -333,11 +334,12 @@ export async function permit(c, say, item, shown, always) {
   const r = await ask(c, { item: item.i, ...shown }); if (!['yes', 'always'].includes(r.allow)) { touch(item, { state: 'refused' }); return refused(r); }
   if (r.allow === 'always') always?.(); touch(item, { state: 'running' }); return null;
 }
-const seenBy = (c) => { const no = hidden(c.cfg).map((h) => new RegExp(`^${h}$`)); return (f) => !no.some((re) => re.test(f)); };
+export const seenBy = (c) => { const no = hidden(c.cfg).map((h) => new RegExp(`^${h}$`)); return (f) => !no.some((re) => re.test(f)); };
 
 async function look(c, name, a, signal) {
   const item = put(c, { kind: 'tool', name, text: label(name, a), state: 'running' }); doing(c, item.text);
   if (decide(top(c).mode, name, a, [], c.cfg) === 'denied') { touch(item, { state: 'refused', result: DENIED }); return { text: `Error: ${DENIED}` }; }
+  if (name === 'read_file' && PICTURE.test(a.path || '')) { const text = eyes() ? 'This is a picture. Look at it with see.' : NONE; touch(item, { state: 'failed', result: text }); return { text }; }
   const ok = seenBy(c), list = async (...x) => (await listFiles(...x)).filter(ok);
   const most = Math.max(1500, Math.min(12000, (budget(modelPath()) - size(c) - 1500) * 3));
   try {

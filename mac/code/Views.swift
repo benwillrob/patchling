@@ -274,7 +274,7 @@ struct ItemView: View, Equatable {
     private var symbol: String {
         switch item.state { case "failed": return "exclamationmark.triangle"; case "refused": return "hand.raised.slash"; case "asking": return "hand.raised"; case "stopped": return "stop.circle"; default: break }
         if item.internet == true { return "globe" }
-        return ["read_file": "doc.text", "show_code": "curlybraces", "search": "magnifyingglass", "list_files": "folder", "run": "terminal", "agent": "person.2", "ask_person": "questionmark.bubble", "todo": "checklist", "skill": "book", "mcp": "powerplug", "background": "terminal", "hook": "link", "computer": "cursorarrow.click.2"][item.name ?? ""] ?? "wrench"
+        return ["read_file": "doc.text", "show_code": "curlybraces", "search": "magnifyingglass", "list_files": "folder", "run": "terminal", "agent": "person.2", "ask_person": "questionmark.bubble", "todo": "checklist", "skill": "book", "see": "eye", "mcp": "powerplug", "background": "terminal", "hook": "link", "computer": "cursorarrow.click.2"][item.name ?? ""] ?? "wrench"
     }
 }
 

@@ -4,6 +4,12 @@ struct Overview: Decodable {
     struct Pick: Decodable { var id: String, name: String, memoryGB: Double, reason: String, now: String }
     struct Model: Decodable, Identifiable { var id: String, name: String, source: String, fit: String, reason: String, speed: Double?, comfortGB: Double?, measured: Bool? }
     struct Quicker: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, memoryGB: Double, page: String, blocked: String }
+    struct Vision: Decodable {
+        struct Model: Decodable, Identifiable { var id: String, name: String, source: String, needsGB: Double, fits: Bool }
+        struct Offer: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, page: String, blocked: String }
+        var picked: String, models: [Model], offers: [Offer]
+    }
+    var vision: Vision
     var quicker: [Quicker], chip: String, memoryGB: Int, models: [Model], recommended: Pick?
 }
 
@@ -27,6 +33,7 @@ struct ModelsView: View {
                 List {
                     Section { advice(o).padding(.vertical, 8) } header: { Text("\(o.chip), \(o.memoryGB) GB memory") }
                     group("Works on this Mac", ["good", "slow"], o)
+                    vision(o.vision, alone: o.quicker.isEmpty)
                     downloads(o)
                     group("Over your memory limit", ["big"], o)
                     group("Cannot run in Patchling Code", ["no"], o)
@@ -60,6 +67,42 @@ struct ModelsView: View {
             }
         }.frame(maxWidth: 640, alignment: .leading)
     }
+    // The model that looks at pictures. It is only ever used when the person picked it here.
+    @ViewBuilder func vision(_ v: Overview.Vision, alone: Bool) -> some View {
+        let d = store.state?.download
+        Section {
+            if v.picked.isEmpty { Label(v.models.isEmpty ? "None yet, so it cannot see pictures. Download one, then pick it." : "None picked, so it cannot see pictures. Pick one.", systemImage: "eye.slash").foregroundStyle(.orange).padding(.vertical, 5) }
+            ForEach(v.models) { m in
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(m.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Text("\(m.source). " + (m.fits ? "Needs about \(m.needsGB.formatted()) GB while it looks" : "Needs \(m.needsGB.formatted()) GB, over your memory limit")).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Spacer()
+                    if m.id == v.picked { Label("Picked", systemImage: "checkmark").foregroundStyle(.secondary); Button("Turn Off") { pick("") }.accessibilityLabel("Stop using \(m.name) for pictures") }
+                    else { Button("Pick") { pick(m.id) }.disabled(!m.fits).accessibilityLabel("Pick \(m.name) for pictures") }
+                }.padding(.vertical, 5)
+            }
+            ForEach(v.offers) { m in
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(m.name).fontWeight(.medium)
+                        Text(m.note).font(.callout).foregroundStyle(.secondary)
+                        Text("\(m.sizeGB.formatted(.number.precision(.fractionLength(1)))) GB download").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        if !m.blocked.isEmpty { Text(m.blocked).font(.callout).foregroundStyle(.orange) }
+                    }
+                    Spacer()
+                    if let u = URL(string: m.page) { Link("About", destination: u).accessibilityLabel("About \(m.name)") }
+                    if d?.id == m.id, let d {
+                        ProgressView(value: min(d.done, d.total), total: max(d.total, 1)).frame(width: 90).accessibilityLabel("Downloading \(m.name)")
+                        Button("Cancel") { Task { await store.send("cancel-model", [:]) } }
+                    } else { Button("Download") { Task { await store.send("get-eyes", ["id": m.id]) } }.disabled(!m.blocked.isEmpty || d?.id != nil).accessibilityLabel("Download \(m.name)") }
+                }.padding(.vertical, 5)
+            }
+            if alone, d?.id == nil, let e = d?.problem, !e.isEmpty { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
+        } header: { Text("Vision model") } footer: { Text("For looking at pictures and windows. It takes the place of your model for a moment, says what it sees, and your model carries on.") }
+    }
+    func pick(_ id: String) { Task { await store.send("use-eyes", ["id": id]); await load() } }
     @ViewBuilder func downloads(_ o: Overview) -> some View {
         let d = store.state?.download
         if !o.quicker.isEmpty || d?.id != nil {

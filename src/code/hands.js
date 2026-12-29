@@ -62,6 +62,7 @@ export function hands(q, ms = 20000) {
 }
 export const release = () => { const was = p; p = null; was?.stdin.end(); };
 export const may = async (ask = false) => (there() ? (await hands({ do: 'may', ask })).may : false);
+export const maySee = async (ask = false) => (there() ? (await hands({ do: 'maysee', ask })).may : false); // a right of its own in macOS
 
 // A program with a window runs next to the person's other apps. When whoever started this engine may control the Mac or
 // see the screen, macOS gives that program the same right, and it could follow what is typed. Then no window is opened.
