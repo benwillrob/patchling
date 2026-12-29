@@ -78,7 +78,7 @@ export const summary = (c) => ({ id: c.id, folder: c.folder, title: c.title, cre
 function doingNow(c) {
   if (!c.live.busy) return '';
   if (stats.waitingFor) return `Waiting for ${stats.waitingFor} to finish`;
-  return stats.state === 'loading' ? 'Loading the model' : c.live.doing || 'Thinking';
+  return stats.state === 'loading' ? 'Loading the model' : c.live.doing || 'Working';
 }
 export function view(id, after = 0) {
   const c = need(id), limit = budget(modelPath());
@@ -269,9 +269,10 @@ const pointed = (files) => files.length && `The person means ${files.length === 
 
 // One answer of the model, shown while it is being written.
 async function say(c, signal, words = false) {
-  doing(c, 'Thinking'); let thought = null, said = null;
+  // Until its first word a model is only reading, which can take a minute. Many models never think at all.
+  doing(c, 'Reading the chat'); let thought = null, said = null;
   const onDelta = (d) => {
-    if (d.thought) { thought ? touch(thought, { text: thought.text + d.thought }) : d.thought.trim() && (thought = put(c, { kind: 'thought', text: d.thought.trimStart() })); }
+    if (d.thought) { doing(c, 'Thinking'); thought ? touch(thought, { text: thought.text + d.thought }) : d.thought.trim() && (thought = put(c, { kind: 'thought', text: d.thought.trimStart() })); }
     if (d.text) { doing(c, 'Writing'); said ? touch(said, { text: said.text + d.text }) : d.text.trim() && (said = put(c, { kind: 'say', text: d.text.trimStart() })); }
     if (d.call) { const file = d.args.match(/"path"\s*:\s*"([^"]+)"/)?.[1]; doing(c, ['edit_file', 'write_file'].includes(d.call) ? `Writing ${file || 'code'}` : 'Choosing what to look at'); }
   };

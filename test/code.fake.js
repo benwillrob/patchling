@@ -19,7 +19,8 @@ http.createServer((q, r) => { let s = ''; q.on('data', (d) => s += d).on('end', 
   fs.appendFileSync(__dirname + '/asked.log', s + '\\n');
   r.writeHead(200, { 'content-type': 'text/event-stream' });
   const out = (delta, finish = null) => r.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] }) + '\\n\\n');
-  if (a.thought) out({ reasoning_content: a.thought });
+  if (a.wait) await new Promise((k) => setTimeout(k, a.wait));
+  if (a.thought) out({ reasoning_content: a.thought }); if (a.thought && a.wait) await new Promise((k) => setTimeout(k, a.wait));
   for (const p of (a.say || '').match(/[^]{1,7}/g) || []) { out({ content: p }); if (a.slow) await new Promise((k) => setTimeout(k, 50)); if (r.destroyed) return; }
   (a.calls || []).forEach(([name, args], index) => { const j = typeof args === 'string' ? args : JSON.stringify(args); out({ tool_calls: [{ index, id: 'c' + index + Date.now(), function: { name, arguments: '' } }] }); for (const p of j.match(/[^]{1,40}/g) || []) out({ tool_calls: [{ index, function: { arguments: p } }] }); });
   out({}, a.finish || (a.calls ? 'tool_calls' : 'stop')); r.write('data: ' + JSON.stringify({ choices: [], usage: { prompt_tokens: a.read || 200, completion_tokens: 20 } }) + '\\n\\ndata: [DONE]\\n\\n'); r.end();

@@ -161,3 +161,8 @@ test('an answer wrapped in JSON is shown as words', async () => {
   const c = C.create(project('json').dir); plan({ say: '{\n "plan": "x",\n "output": "Hello.\\n\\n1. **One** \\"q\\"' }); await talk(c, 'hi'); assert.equal(last(c).text, 'Hello.\n\n1. **One** "q"'); assert.equal(c.messages.at(-1).content, last(c).text);
   for (const x of ['{ "a": 1 }', 'Use {"output": "x"} here.', 'plain']) assert.equal(C.unwrap(x), x);
 });
+test('it only says Thinking while the model really thinks', async () => {
+  const c = C.create(project('label').dir), watch = async () => { const seen = []; const t = setInterval(() => { const d = C.view(c.id).chat.doing; if (d && seen.at(-1) !== d) seen.push(d); }, 10); await talk(c, 'hi'); clearInterval(t); return seen.filter((d) => !['Working', 'Loading the model'].includes(d)); };
+  plan({ wait: 150, slow: 1, say: 'Hello to you there.' }); assert.deepEqual(await watch(), ['Reading the chat', 'Writing']);
+  plan({ wait: 150, slow: 1, thought: 'Hm.', say: 'Hello to you there.' }); assert.deepEqual(await watch(), ['Reading the chat', 'Thinking', 'Writing']);
+});
