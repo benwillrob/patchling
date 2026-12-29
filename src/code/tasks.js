@@ -8,7 +8,7 @@ export const tasksOf = (chat) => [...tasks.values()].filter((t) => t.chat === ch
 export function startTask(chat, repo, tmp, command, options, onEnd = () => {}) {
   if ([...tasks.values()].filter((t) => t.state === 'running').length >= MOST) throw new Error(`${MOST} commands are already running in the background. Stop one first.`);
   const w = wrap(repo, tmp, command, { ...options, local: true }), p = spawn(w.cmd, w.args, { cwd: w.cwd, env: w.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const t = { id: `b${++n}`, chat, command, state: 'running', code: null, out: '', read: 0, pid: p.pid };
+  const t = { id: `b${++n}`, chat, command, state: 'running', code: null, out: '', read: 0, pid: p.pid, window: !!options.window };
   const add = (d) => { t.out += d; if (t.out.length > 2e5) { const cut = t.out.length - 1e5; t.out = t.out.slice(cut); t.read = Math.max(0, t.read - cut); } };
   p.stdout.setEncoding('utf8').on('data', add); p.stderr.setEncoding('utf8').on('data', add);
   p.on('error', (e) => { add(e.message); end(127); }); p.on('exit', (code) => setTimeout(() => end(code ?? -1), 50));
@@ -18,6 +18,8 @@ export function startTask(chat, repo, tmp, command, options, onEnd = () => {}) {
 const kill = (t) => { try { process.kill(-t.pid, 'SIGKILL'); } catch {} };
 const get = (chat, id) => { const t = tasks.get(id); if (!t || t.chat !== chat) throw new Error(`There is no background command ${id}.`); return t; };
 export function outputOf(chat, id, max = 4000) { const t = get(chat, id), fresh = t.out.slice(t.read); t.read = t.out.length; return `${t.state === 'running' ? 'Still running.' : `It ended with code ${t.code}.`}\n${clip(fresh.trim(), max) || 'Nothing new was printed.'}`; }
+// What programs with a window printed while the person used them, such as an error after a click.
+export const news = (chat) => [...tasks.values()].filter((t) => t.chat === chat && t.window && t.out.slice(t.read).trim()).map((t) => `[While the person used the window of ${t.id} (${t.command}), it printed this. ${outputOf(chat, t.id, 2500)}]`).join('\n\n');
 export function stopTask(chat, id) { const t = get(chat, id); if (t.state === 'running') { t.state = 'stopped'; kill(t); } return t; }
 export function stopTasks(chat) { for (const t of [...tasks.values()]) if (!chat || t.chat === chat) { if (t.state === 'running') { t.state = 'stopped'; kill(t); } tasks.delete(t.id); } }
 process.on('exit', () => stopTasks());

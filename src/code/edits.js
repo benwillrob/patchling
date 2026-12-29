@@ -82,6 +82,6 @@ export function undo(repo, steps) {
   const now = s.files.map((f) => { const { real } = safePath(repo, f.rel); return { ...f, real, text: fs.existsSync(real) ? fs.readFileSync(real, 'utf8') : null }; });
   const other = now.filter((f) => mark(f.text) !== f.after).map((f) => f.rel);
   if (other.length) throw new Error(`Nothing was undone, because ${other.join(', ')} changed after that.`);
-  for (const f of now) if (f.before === null) fs.rmSync(f.real, { force: true }); else fs.writeFileSync(f.real, f.before);
+  for (const f of now) if (f.before === null) fs.rmSync(f.real, { force: true }); else { fs.mkdirSync(path.dirname(f.real), { recursive: true }); fs.writeFileSync(f.real, f.before); } // its folder may be gone too
   steps.pop(); return { turn: s.turn, files: now.map((f) => f.rel) };
 }

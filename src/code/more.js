@@ -57,7 +57,12 @@ export const more = {
   },
   async start(c, cmd, item, options) {
     const t = startTask(c.id, c.folder, tmpOf(c), cmd, options, (x) => { if (item.state === 'done') touch(item, { result: `It ended with code ${x.code}.\n${clip(x.out.trim(), 4000)}` }); });
-    await new Promise((r) => setTimeout(r, 1500)); const out = outputOf(c.id, t.id);
+    // A program with a window takes a moment to fail, so it is watched a little longer.
+    for (let i = 0; i < (options.window ? 15 : 8) && t.state === 'running'; i++) await new Promise((r) => setTimeout(r, 200)); const out = outputOf(c.id, t.id);
+    if (options.window) {
+      const open = t.state === 'running'; touch(item, { state: open || t.code === 0 ? 'done' : 'failed', result: open ? `Its window is open.\n${out}` : out });
+      return { text: open ? `Its window is open now, as ${t.id}. The person can see it and you cannot. Do not start it again. Tell them in a sentence what to try, and wait for what they say. ${out}` : `It ran with a window and is not open any more. ${out}` };
+    }
     touch(item, { state: t.state === 'running' || t.code === 0 ? 'done' : 'failed', result: `Runs in the background as ${t.id}.\n${out}` }); return { text: `Started as ${t.id}. ${out}` };
   },
   async skill(c, a) {

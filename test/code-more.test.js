@@ -17,7 +17,7 @@ import { fill, noted, parts } from '../src/code/extras.js';
 import { closeAll } from '../src/code/mcp.js';
 import { isPrivate, checkUrl, results, toText, page } from '../src/code/web.js';
 import { tasksOf, stopTasks } from '../src/code/tasks.js';
-import { runIn } from '../src/sandbox.js';
+import { runIn, reachable } from '../src/sandbox.js';
 const put = (dir, f, t, mode) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t, { mode }); };
 const wait = async (ok, ms = 8000) => { for (const t = Date.now(); !ok(); ) { if (Date.now() - t > ms) throw new Error('waited too long'); await new Promise((r) => setTimeout(r, 25)); } };
 const last = (c) => c.items.at(-1);
@@ -165,4 +165,26 @@ test('it only says Thinking while the model really thinks', async () => {
   const c = C.create(project('label').dir), watch = async () => { const seen = []; const t = setInterval(() => { const d = C.view(c.id).chat.doing; if (d && seen.at(-1) !== d) seen.push(d); }, 10); await talk(c, 'hi'); clearInterval(t); return seen.filter((d) => !['Working', 'Loading the model'].includes(d)); };
   plan({ wait: 150, slow: 1, say: 'Hello to you there.' }); assert.deepEqual(await watch(), ['Reading the chat', 'Writing']);
   plan({ wait: 150, slow: 1, thought: 'Hm.', say: 'Hello to you there.' }); assert.deepEqual(await watch(), ['Reading the chat', 'Thinking', 'Writing']);
+});
+test('a program that opens a window gets a button, and the model is told what really happened', async () => {
+  // It ends like a real one does in the sandbox the first time, and stays open once it was allowed.
+  const files = { ...FILES, 'game.sh': '# uses pygame\nif [ -f ran ]; then echo ready; sleep 3.6; echo clicked wrong >&2; sleep 30; fi\ntouch ran\nkill -ABRT $$\n', 'plain.sh': 'kill -ABRT $$\n' };
+  const p = project('window', files), c = C.create(p.dir); C.setMode(c.id, 'auto');
+  plan({ calls: [['run', { command: 'sh game.sh' }]] }, { say: 'It is open.' }); let q = await talk(c, 'start the game');
+  assert.deepEqual(q.map((x) => [x.kind, x.options, x.always]), [['window', ['Open It'], undefined]]); assert.match(told(), /Its window is open now, as b\d+\..*Do not start it again[^]*ready/); assert.equal(tasksOf(c.id).at(-1).state, 'running');
+  // What it prints while it is used reaches the model with the next message.
+  await new Promise((r) => setTimeout(r, 900)); plan({ say: 'I see.' }); await talk(c, 'it does nothing'); assert.match(told(), /While the person used the window of b\d+ \(sh game\.sh\)[^]*clicked wrong[^]*it does nothing/); stopTasks();
+  // No is no, and is not taken for a mistake in the code. It is asked every time, whatever is allowed.
+  fs.rmSync(path.join(p.dir, 'ran')); plan({ calls: [['run', { command: 'sh game.sh', window: true }]] }, { say: 'x' }); q = await talk(c, 'again', () => 'no'); assert.equal(q.length, 1); assert.match(c.messages.filter((m) => m.role === 'tool').at(-1).content, /says nothing about the code/); assert.ok(!fs.existsSync(path.join(p.dir, 'ran')));
+  assert.equal(decide('auto', 'run', { command: 'make', window: true }, ['make']), 'ask'); assert.equal(decide('plan', 'run', { command: 'make', window: true }), 'planning');
+  // Another program that ends that way is not asked about, only explained. In the background it is noticed too.
+  plan({ calls: [['run', { command: 'sh plain.sh' }]] }, { say: 'x' }); assert.equal((await talk(c, 'plain')).length, 0); assert.match(told(), /window set to true/);
+  plan({ calls: [['run', { command: 'sh game.sh', background: true }]] }, { say: 'x' }); assert.deepEqual((await talk(c, 'behind')).map((x) => x.kind), ['window']); stopTasks();
+});
+test('files can be deleted and brought back, also when a folder it cannot read has the same command', async () => {
+  const home = fs.realpathSync(os.homedir()); assert.equal(reachable(`${home}/nowhere/bin:/usr/bin:${home}/.cargo/bin::${temp}`), `/usr/bin:${home}/.cargo/bin:${temp}`); assert.equal(reachable(`${home}/p/bin:/bin`, [`${home}/p`]), `${home}/p/bin:/bin`);
+  const p = project('gone', { ...FILES, 'old/a.txt': 'one\n', 'old/b.txt': 'two\n' }), c = C.create(p.dir); C.setMode(c.id, 'auto');
+  plan({ calls: [['run', { command: 'rm check.js' }]] }, { say: 'Gone.' }); assert.equal((await talk(c, 'delete check.js')).length, 0); assert.ok(!fs.existsSync(path.join(p.dir, 'check.js'))); assert.match(told(), /exit code 0[^]*check\.js \(deleted\)/);
+  plan({ calls: [['run', { command: 'rm -rf old' }]] }, { say: 'Gone.' }); assert.equal((await talk(c, 'delete old')).length, 1); assert.ok(!fs.existsSync(path.join(p.dir, 'old/a.txt')));
+  await C.undo(c.id); assert.equal(p.read('old/b.txt'), 'two\n');
 });

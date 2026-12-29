@@ -292,7 +292,7 @@ struct Fold<Content: View>: View {
 
 struct QuestionView: View {
     var store: Store, chat: String, question: Question
-    private var symbol: String { ["internet": "globe", "question": "questionmark.bubble", "plan": "list.bullet.clipboard", "trust": "exclamationmark.shield", "mcp": "powerplug"][question.kind] ?? "hand.raised" }
+    private var symbol: String { ["internet": "globe", "question": "questionmark.bubble", "plan": "list.bullet.clipboard", "trust": "exclamationmark.shield", "mcp": "powerplug", "window": "macwindow"][question.kind] ?? "hand.raised" }
     private var options: [String] { question.options ?? [] }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

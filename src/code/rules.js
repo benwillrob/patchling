@@ -14,7 +14,7 @@ export function decide(mode, name, a, allowed = [], rules = { deny: [], ask: [],
   const say = usual(mode, name, a, allowed); if (say === 'planning') return say;
   if (rules.ask.some((r) => matches(r, name, a))) return 'ask';
   // A rule can never give a command the internet: that is asked every time.
-  return say === 'ask' && !(name === 'run' && (a.internet || suspicious(a.command) || drastic(String(a.command || '')))) && rules.allow.some((r) => matches(r, name, a, true)) ? (name === 'run' ? 'trusted' : 'yes') : say;
+  return say === 'ask' && !(name === 'run' && (a.internet || a.window || suspicious(a.command) || drastic(String(a.command || '')))) && rules.allow.some((r) => matches(r, name, a, true)) ? (name === 'run' ? 'trusted' : 'yes') : say;
 }
 // What cannot be undone, or throws away a lot, is asked about even when it may work alone.
 export const drastic = (cmd) => /(^|[\s;&|(])(rm\s+(-\w*[rf]|--(force|recursive))|git\s+(reset\s+--hard|clean|checkout\s+(--\s|\.)|restore|push|branch\s+-D|stash\s+(drop|clear))|sudo|dd|mkfs\w*|shred|truncate|find\s[^|;&]*-delete|xargs\s+rm)\b/.test(` ${cmd}`) || /(^|[\s;&|(])(find\s[^|;&]*-delete|git\s+checkout\s+(--\s|\.))/.test(` ${cmd}`);
@@ -23,7 +23,7 @@ function usual(mode, name, a, allowed) {
   if (['web_fetch', 'web_search', 'mcp'].includes(name)) return a.known ? 'yes' : 'ask'; // these leave this Mac
   if (name !== 'run') return 'yes';
   const cmd = String(a.command || '').trim();
-  if (a.internet) return mode === 'plan' ? 'planning' : 'ask'; // every time, whatever the mode
+  if (a.internet || a.window) return mode === 'plan' ? 'planning' : 'ask'; // every time, whatever the mode
   if (onlyLooks(cmd)) return 'look';
   if (mode === 'plan') return 'planning';
   if (suspicious(cmd)) return 'ask';

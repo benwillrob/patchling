@@ -17,7 +17,7 @@ import { snap, changed } from './snap.js';
 import { custom, trust, hook, hidden, nameOf } from './custom.js';
 import { agents, nested, skills } from './extras.js';
 import { connect, about as aboutTool } from './mcp.js';
-import { tasksOf, stopTasks } from './tasks.js';
+import { news, tasksOf, stopTasks } from './tasks.js';
 import { MORE, more } from './more.js';
 import { find as findCommand, note as rememberThis, shell } from './commands.js';
 
@@ -53,7 +53,7 @@ export const TOOLS = [
   fn('read_file', 'Read up to 120 lines of a file, with line numbers.', { path: str('File'), start_line: int('First line, default 1') }, ['path']),
   fn('edit_file', 'Replace one piece of text in a file. old_text is copied exactly from the file, without line numbers, and has to be there once. Leave old_text empty to add new_text at the end of the file.', { path: str('File'), old_text: str('Exact existing lines'), new_text: str('New lines'), replace_all: { type: 'boolean', description: 'true to replace it everywhere in the file, such as a name' } }, ['path', 'old_text', 'new_text']),
   fn('write_file', 'Make a new file with this content.', { path: str('File'), content: str('The whole content') }, ['path', 'content']),
-  fn('run', 'Run a shell command in the project folder, such as its tests. Stops after 2 minutes.', { command: str('Shell command'), internet: { type: 'boolean', description: 'true only if it needs the internet' }, background: { type: 'boolean', description: 'true for a server or anything that keeps running' } }, ['command']),
+  fn('run', 'Run a shell command in the project folder, such as its tests. Use rm to delete files and mv to move them. Stops after 2 minutes.', { command: str('Shell command'), internet: { type: 'boolean', description: 'true only if it needs the internet' }, background: { type: 'boolean', description: 'true for a server or anything that keeps running' }, window: { type: 'boolean', description: 'true if it opens a window, such as a game' } }, ['command']),
   ...MORE.slice(0, -2),
 ];
 // Two tools exist only in chats that have something for them, because every tool costs room.
@@ -209,7 +209,7 @@ export async function turn(c, text) {
   if ((c.todos || []).every((t) => t.status === 'done')) c.todos = [];
   const extra = [first && (await hooks(c, 'SessionStart', { source: 'startup' })).context], said = await hooks(c, 'UserPromptSubmit', { prompt: text }); if (said.block) { put(c, { kind: 'note', text: `A hook stopped this message: ${said.block}` }); return; }
   if (first) c.messages.push({ role: 'system', content: rulesFor(c) });
-  c.messages.push({ role: 'user', content: [first && `${await opening(c)}\n\n---`, ...extra, said.context, c.note, c.mode === 'plan' && PLANNING, text, pointed(mentioned(text, files))].filter(Boolean).join('\n\n') });
+  c.messages.push({ role: 'user', content: [first && `${await opening(c)}\n\n---`, ...extra, said.context, c.note, news(c.id), c.mode === 'plan' && PLANNING, text, pointed(mentioned(text, files))].filter(Boolean).join('\n\n') });
   c.note = ''; let again = 0;
   for (;;) {
     const planning = c.mode === 'plan', out = await loop(c, turnAt, files); if (!out.done) return out;
@@ -392,23 +392,46 @@ const HOW = 'It can only change files in this project folder, and has no interne
 export const always = (c, cmd) => saveSettings({ allowed: { ...settings.allowed, [c.folder]: [...(settings.allowed?.[c.folder] || []), cmd].slice(-100) } });
 async function command(c, name, a, { before, turnAt, files, hook: said }) {
   const cmd = String(a.command || '').trim(); if (!cmd) throw new Error('command is required.');
-  const usual = decide(top(c).mode, name, a, settings.allowed?.[c.folder] || [], c.cfg), say = usual === 'ask' && said === 'allow' && !a.internet ? 'trusted' : ['yes', 'trusted', 'look'].includes(usual) && said === 'ask' ? 'ask' : usual;
+  const usual = decide(top(c).mode, name, a, settings.allowed?.[c.folder] || [], c.cfg), say = usual === 'ask' && said === 'allow' && !a.internet && !a.window ? 'trusted' : ['yes', 'trusted', 'look'].includes(usual) && said === 'ask' ? 'ask' : usual;
   const item = put(c, { kind: 'tool', name, text: `$ ${cmd}`, state: 'running', internet: !!a.internet });
+  if (a.window) return openWindow(c, say, cmd, item);
   const no = await permit(c, say, item, { kind: a.internet ? 'internet' : 'command', title: a.internet ? 'Run this with internet access?' : a.background ? 'Run this in the background?' : 'Run this command?', command: cmd, always: a.internet ? '' : 'Always Allow This Command',
     note: a.internet ? 'It can download and send things while it runs. It can only read and change this project folder.' : a.background ? 'It keeps running until you stop it. It can open an address on this Mac, and only change files in this project folder.' : HOW }, () => always(c, cmd)); if (no) return no;
   doing(c, `Running ${one(cmd, 50)}`);
   const mine = ['ask', 'trusted'].includes(say); // the person allowed exactly this, so it may also make commits
   const options = { network: !!a.internet, write: say !== 'look', git: mine, hide: hidden(c.cfg), extra: mine ? await person(c.folder) : {} };
-  if (a.background) return more.start(c, cmd, item, options);
+  if (a.background) {
+    const started = await more.start(c, cmd, item, options), t = tasksOf(c.id).at(-1);
+    return !a.internet && t?.state === 'ended' && await wantsWindow(c, cmd, { code: t.code, out: started.text }, files) ? openWindow(c, 'ask', cmd, item) : started;
+  }
   const from = say === 'look' ? '' : await snap(c.folder, files);
   const r = await runIn(c.folder, tmpOf(c), cmd, { timeout: 120000, signal: c.live.abort.signal, ...options });
   const did = say === 'look' ? '' : await keep(c, from, turnAt, files);
   if (r.aborted) { touch(item, { state: 'stopped', result: clip(r.out, 8000) }); throw new Error('stopped'); }
+  if (!a.internet && say !== 'look' && await wantsWindow(c, cmd, r, files)) return openWindow(c, 'ask', cmd, item);
   // It may have changed files, so looking again is fine. Running the very same thing over and over is not.
   if (say !== 'look') for (const k of [...before.keys()]) if (!k.startsWith('run ')) before.delete(k);
   const shut = /Operation not permitted|EPERM|Could not resolve host|ENOTFOUND|ECONNREFUSED/.test(r.out) && r.code ? '\n(Commands can only write in the project folder, and have no internet unless you set internet to true.)' : '';
+  const cut = [-1, 134].includes(r.code) && !r.timedOut && !r.out.trim() ? '\n(It was ended from outside, without a message. If it opens a window, run it again with window set to true.)' : '';
   touch(item, { state: r.code === 0 ? 'done' : 'failed', result: (clip(r.out.trim(), 8000) || (r.code ? `It ended with code ${r.code}.` : 'It worked and printed nothing.')) + did });
-  return { text: `exit code ${r.code}${r.timedOut ? ' (stopped after 2 minutes)' : ''}\n${clip(r.out, Math.max(1500, Math.min(5000, (budget(modelPath()) - size(c) - 1500) * 3)))}${shut}${did}` };
+  return { text: `exit code ${r.code}${r.timedOut ? ' (stopped after 2 minutes)' : ''}\n${clip(r.out, Math.max(1500, Math.min(5000, (budget(modelPath()) - size(c) - 1500) * 3)))}${shut}${cut}${did}` };
+}
+// In the sandbox a program that opens a window is ended at once, and nothing says why. A model then "fixes" code that was
+// fine. So this case is recognised, and the person gets a button to open the window, still inside the sandbox.
+const TOOLKITS = /\b(tkinter|customtkinter|turtle|pygame|PyQt\d|PySide\d|wx|kivy|arcade|pyglet|AppKit|Cocoa|SwiftUI|SDL2?|glfw|raylib|electron|javax\.swing|javafx)\b/i;
+export async function wantsWindow(c, cmd, r, files) {
+  if (r.code === 0 || r.timedOut || r.aborted) return false;
+  if (/connect to (the )?window ?server|no display name|(connect to|open) display|_RegisterApplication|video system not initialized/i.test(r.out)) return true;
+  if (![-1, 134].includes(r.code)) return false;
+  const read = (f) => { try { return fs.statSync(path.join(c.folder, f)).size < 3e5 ? fs.readFileSync(path.join(c.folder, f), 'utf8') : ''; } catch { return ''; } }, words = cmd.split(/[\s'"=;&|()]+/).map((w) => w.replace(/^\.\//, ''));
+  const named = files.filter((f) => words.includes(f) || words.includes(path.basename(f)) || (f === 'package.json' && /\b(npm|npx|yarn|pnpm)\b/.test(cmd))).slice(0, 5), text = named.map(read).join('\n'); if (TOOLKITS.test(text)) return true;
+  // The window is often made in another file of the project that this one uses.
+  return files.filter((f) => /\.(py|js|mjs|ts|rb|swift|java)$/.test(f) && new RegExp(`\\b${path.basename(f).replace(/\.\w+$/, '').replace(/[^\w]/g, '.')}\\b`).test(text)).slice(0, 40).some((f) => TOOLKITS.test(read(f)));
+}
+async function openWindow(c, say, cmd, item) {
+  const no = await permit(c, say, item, { kind: 'window', title: 'Let this program open a window?', command: cmd, options: ['Open It'], note: 'You can use it like any app. It can only change files in this project folder, and has no internet. Close its window to end it.' });
+  if (no) return no.text === NOT_NOW || no.text.startsWith('Error') ? no : { ...no, text: `${no.text} Its window was not opened. That says nothing about the code: a window can only open when the person allows it. Do not change the code because of it, and do not run it again unless they ask.` };
+  doing(c, 'Opening the window'); return more.start(c, cmd, item, { window: true, hide: hidden(c.cfg) });
 }
 // Files a command changed can be undone like any other change.
 export async function keep(c, from, turnAt, files) {

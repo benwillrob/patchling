@@ -227,7 +227,7 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **It is built for small models.** It gives the model a map of the project's most used functions, accepts edits that are nearly right instead of failing on a blank line, checks that a changed file can still be read as code, and does not count a job as done while one cannot.
 
-**It is contained.** Commands run in a macOS sandbox: they can only write in the project folder, cannot read the rest of your home folder, and have no internet unless you allow it. A rule such as `Read(.env)` hides a file from the model completely. Before it starts, Patchling Code keeps a snapshot, so **Undo** and **Go Back** also cover what commands changed.
+**It is contained.** Commands run in a macOS sandbox: they can only write in the project folder, cannot read the rest of your home folder, and have no internet unless you allow it. A program that opens a window, such as a game, gets a button first and then runs in the same sandbox. A rule such as `Read(.env)` hides a file from the model completely. Before it starts, Patchling Code keeps a snapshot, so **Undo** and **Go Back** also cover what commands changed.
 
 **What you may know from Claude Code** works here too: 27 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
 
