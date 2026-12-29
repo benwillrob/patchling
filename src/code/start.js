@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// Patchling Code shares Patchling's engine but keeps its own folder, so chats and settings stay apart.
-// The downloaded models are the same ones: its models folder is a link to Patchling's.
+// Patchling Code shares Patchling Fixit's engine but keeps its own folder, so chats and settings stay apart.
+// The downloaded models are the same ones: its models folder is a link to Patchling Fixit's.
 const main = path.join(os.homedir(), '.patchling'), own = process.env.PATCHLING_HOME || path.join(os.homedir(), '.patchling-code');
 process.env.PATCHLING_HOME = own;
 // The same model, by its place in this app's folder.
@@ -12,10 +12,10 @@ fs.mkdirSync(own, { recursive: true, mode: 0o700 });
 if (!process.env.PATCHLING_CODE_ALONE) {
   const models = path.join(own, 'models');
   try { fs.lstatSync(models); } catch { fs.mkdirSync(path.join(main, 'models'), { recursive: true, mode: 0o700 }); fs.symlinkSync(path.join(main, 'models'), models); }
-  // The first time, start with the model and memory limit that were chosen in Patchling.
+  // The first time, start with the model and memory limit that were chosen in Patchling Fixit.
   const file = path.join(own, 'settings.json');
   if (!fs.existsSync(file)) {
-    let from = {}; try { from = JSON.parse(fs.readFileSync(path.join(main, 'settings.json'), 'utf8')); } catch {} // Patchling was never set up here
+    let from = {}; try { from = JSON.parse(fs.readFileSync(path.join(main, 'settings.json'), 'utf8')); } catch {} // Patchling Fixit was never set up here
     const { modelName, memoryCapGB } = from, model = here(from.model);
     // A person reads and thinks between questions, so the model stays loaded longer than for a fix, and a chat may get longer.
     fs.writeFileSync(file, JSON.stringify({ model, modelName, memoryCapGB, idleSeconds: 180, maxContext: 32000, maxSteps: 60 }), { mode: 0o600 });

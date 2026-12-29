@@ -46,7 +46,7 @@ struct ModelsView: View {
                     faster(o)
                     group("Works on this Mac", ["good", "slow"], o)
                     group("Over your memory limit", ["big"], o)
-                    group("Cannot run in Patchling", ["no"], o)
+                    group("Cannot run in Patchling Fixit", ["no"], o)
                 }.listStyle(.inset)
             } else if let error { ContentUnavailableView("Could not list models", systemImage: "cpu", description: Text(error)) }
             else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }

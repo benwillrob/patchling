@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Colours code the way an editor does, one line at a time. It knows words, strings, numbers and
-// comments, which is enough to read by, and works for every language Patchling fixes.
+// comments, which is enough to read by, and works for every language Patchling Fixit fixes.
 enum Code {
     static func tint(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { a in

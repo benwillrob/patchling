@@ -1,4 +1,4 @@
-# Installing Patchling and Patchling Code
+# Installing Patchling Fixit and Patchling Code
 
 | System | Status |
 |---|---|
@@ -40,10 +40,10 @@ git clone https://github.com/benwillrob/patchling.git
 cd patchling
 ```
 
-**4. Build and open the app you want**, or both. Patchling fixes GitHub issues:
+**4. Build and open the app you want**, or both. Patchling Fixit fixes GitHub issues:
 
 ```bash
-sh mac/build.sh && open Patchling.app
+sh mac/build.sh && open "Patchling Fixit.app"
 ```
 
 Patchling Code is the coding assistant:
@@ -52,7 +52,7 @@ Patchling Code is the coding assistant:
 sh mac/code/build.sh && open "Patchling Code.app"
 ```
 
-**5. In Patchling:** press **Sign In to GitHub** if it asks, then open **Models** and press **Use This Setup** to apply the model and memory limit recommended for your Mac.
+**5. In Patchling Fixit:** press **Sign In to GitHub** if it asks, then open **Models** and press **Use This Setup** to apply the model and memory limit recommended for your Mac.
 
 **In Patchling Code:** pick a model under **Models**, then press **Open Folder**. It needs no GitHub account.
 
@@ -79,16 +79,18 @@ patchling-code
 Quit the app, then run one of these in the `patchling` folder:
 
 ```bash
-git pull && sh mac/build.sh && open Patchling.app
+git pull && sh mac/build.sh && open "Patchling Fixit.app"
 ```
 
 ```bash
 git pull && sh mac/code/build.sh && open "Patchling Code.app"
 ```
 
+Patchling Fixit used to be called Patchling. After the first update, quit the old `Patchling.app` and delete it. Your settings, history and models stay where they are.
+
 ### Removing
 
-Delete `Patchling.app` and the `~/.patchling` folder, which holds your settings, history and models downloaded in the app. For Patchling Code, delete `Patchling Code.app` and `~/.patchling-code`, which holds its chats and settings. To free the model's space, run `hf cache rm model/ornith-ai/Ornith-1.5-9B-MLX-4bit`.
+Delete `Patchling Fixit.app` and the `~/.patchling` folder, which holds your settings, history and models downloaded in the app. For Patchling Code, delete `Patchling Code.app` and `~/.patchling-code`, which holds its chats and settings. To free the model's space, run `hf cache rm model/ornith-ai/Ornith-1.5-9B-MLX-4bit`.
 
 ### If something goes wrong
 
@@ -108,4 +110,4 @@ There are no install steps yet because the apps would not run safely. They depen
 
 Support would mean replacing each one, for example with bubblewrap on Linux. Please do not run `src/server.js` with the sandbox removed.
 
-**You can still use it from any computer** if you have a Mac running Patchling. Turn on "Fix issues labelled patchling automatically" for a repository and "Open draft pull requests automatically" in Settings. Then add the `patchling` label to an issue from any browser, and review the draft pull request on GitHub.
+**You can still use it from any computer** if you have a Mac running Patchling Fixit. Turn on "Fix issues labelled patchling automatically" for a repository and "Open draft pull requests automatically" in Settings. Then add the `patchling` label to an issue from any browser, and review the draft pull request on GitHub.

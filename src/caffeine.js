@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-// The coffee button: stops the Mac falling asleep by itself while Patchling is open, on battery too.
+// The coffee button: stops the Mac falling asleep by itself while Patchling Fixit is open, on battery too.
 // It ends with the engine, and starts switched off each time so it cannot drain a battery unnoticed.
 let proc = null;
 export const awake = () => !!proc;

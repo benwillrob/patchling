@@ -53,6 +53,6 @@ struct ClaudeSection: View {
     }
     func remove() {
         ClaudeKey.remove(); on = false; problem = ""
-        Task { if !(await store.send("use-claude", [:])) { problem = "Quit and reopen Patchling to stop using the key." } }
+        Task { if !(await store.send("use-claude", [:])) { problem = "Quit and reopen Patchling Fixit to stop using the key." } }
     }
 }

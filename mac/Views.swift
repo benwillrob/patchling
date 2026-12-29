@@ -31,7 +31,7 @@ struct ContentView: View {
                         Task { await store.send("caffeine", ["on": !on]) }
                     }
                     .tint(on ? .brown : nil)
-                    .help(on ? "Your Mac is being kept awake. Click to let it sleep" : "Keep your Mac awake while Patchling is open")
+                    .help(on ? "Your Mac is being kept awake. Click to let it sleep" : "Keep your Mac awake while Patchling Fixit is open")
                     .accessibilityAddTraits(on ? .isSelected : [])
                     .disabled(store.state == nil)
                 }
@@ -170,8 +170,8 @@ struct Sidebar: View {
 struct Welcome: View {
     var store: Store
     var body: some View {
-        if let f = store.fatal { ContentUnavailableView("Patchling had to stop", systemImage: "exclamationmark.triangle", description: Text(f)) }
-        else { ContentUnavailableView("Pick an issue to fix", systemImage: "bandage", description: Text("Choose a repository, then an issue. Patchling works in the background, even with this window closed. \(store.state?.settings.autoPR == true ? "It opens a draft pull request when tests pass, and never merges." : "Nothing goes to GitHub until you approve it.")")) }
+        if let f = store.fatal { ContentUnavailableView("Patchling Fixit had to stop", systemImage: "exclamationmark.triangle", description: Text(f)) }
+        else { ContentUnavailableView("Pick an issue to fix", systemImage: "bandage", description: Text("Choose a repository, then an issue. Patchling Fixit works in the background, even with this window closed. \(store.state?.settings.autoPR == true ? "It opens a draft pull request when tests pass, and never merges." : "Nothing goes to GitHub until you approve it.")")) }
     }
 }
 
@@ -287,7 +287,7 @@ struct JobView: View {
             if job.status == "review" { tests(job); confirmed(job) }
             if !job.isClosed, let n = job.needs, !n.isEmpty { Label(n, systemImage: "wrench.and.screwdriver.fill").foregroundStyle(.orange).textSelection(.enabled) }
             if let e = job.error, !e.isEmpty { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).textSelection(.enabled) }
-            if job.status == "review", let b = job.blocked, !b.isEmpty { Label("Patchling will not open this pull request because \(b).", systemImage: "hand.raised.fill").foregroundStyle(.orange) }
+            if job.status == "review", let b = job.blocked, !b.isEmpty { Label("Patchling Fixit will not open this pull request because \(b).", systemImage: "hand.raised.fill").foregroundStyle(.orange) }
             else if job.status == "review", let h = job.held, !h.isEmpty { Label("Not opened automatically because \(h).", systemImage: "hand.raised").foregroundStyle(.secondary) }
             if job.status == "review", job.foreign == true { Label("This is someone else's project. Opening a pull request makes a public copy of it on your account and posts under your name. Check the fix and the project's contribution rules first.", systemImage: "person.2").foregroundStyle(.secondary) }
             if let w = job.warning, !w.isEmpty { Label(w, systemImage: "exclamationmark.shield").foregroundStyle(.orange).textSelection(.enabled) }
@@ -415,7 +415,7 @@ struct SettingsView: View {
                 MemoryLimit(store: store)
                 Toggle(isOn: Binding(get: { s.settings.autoPR }, set: { v in Task { await store.send("settings", ["autoPR": v]) } })) {
                     Text("Open draft pull requests automatically")
-                    Text("Only when tests pass. Patchling waits for you if a fix touches GitHub automation or looks suspicious. It never merges.")
+                    Text("Only when tests pass. Patchling Fixit waits for you if a fix touches GitHub automation or looks suspicious. It never merges.")
                 }
                 Toggle(isOn: Binding(get: { s.settings.autoRandom == true }, set: { v in Task { await store.send("settings", ["autoRandom": v]) } })) {
                     Text("Open them for random issues too")

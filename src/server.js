@@ -93,8 +93,8 @@ const server = http.createServer(async (req, res) => {
     send(200, JSON.stringify((await h(Object.fromEntries(url.searchParams), body ? JSON.parse(body) : {})) ?? {}));
   } catch (e) { send(400, JSON.stringify({ error: e.message, auth: e.auth })); }
 });
-server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? 'Patchling is already running.' : e.message); process.exit(1); });
-server.listen(PORT, '127.0.0.1', () => { console.log(`Patchling: http://127.0.0.1:${PORT}/#${token}`); J.startWorkers(); });
+server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? 'Patchling Fixit is already running.' : e.message); process.exit(1); });
+server.listen(PORT, '127.0.0.1', () => { console.log(`Patchling Fixit: http://127.0.0.1:${PORT}/#${token}`); J.startWorkers(); });
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { unload(); process.exit(0); });
 // The menu bar app holds this pipe open; if it dies, so do we, and the model with us.
 if (process.env.PATCHLING_PARENT) process.stdin.resume().on('end', () => { unload(); process.exit(0); });

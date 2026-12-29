@@ -162,7 +162,7 @@ async function work(j, before = []) {
   Object.assign(j, { title: issue.title, url: issue.url, base: await github.clone(j.repo, repo, signal) });
 
   j.noAI = refusesAI(rulesOf(repo));
-  if (j.foreign && j.noAI) log('note', 'This project says it does not accept AI-written changes, so Patchling will not open a pull request there.');
+  if (j.foreign && j.noAI) log('note', 'This project says it does not accept AI-written changes, so Patchling Fixit will not open a pull request there.');
   const found = detect(repo), conf = settings.repos[j.repo] || {};
   const setups = conf.setup !== undefined ? [conf.setup].filter(Boolean) : found.setups, test = conf.test ?? found.test;
   j.check = conf.test === undefined ? found.check : 'test'; // a command the person set themselves counts as tests
@@ -316,7 +316,7 @@ export async function sharePreview(id) {
 }
 export async function share(id) {
   const { entry, repo } = await sharePreview(id), j = jobs.get(id);
-  j.shared = await github.newIssue(repo, `Solution: ${entry.signs}`.slice(0, 120), 'Shared from Patchling.\n\n```json\n' + JSON.stringify(entry, null, 2).replace(/`/g, "'") + '\n```\n'); save(j);
+  j.shared = await github.newIssue(repo, `Solution: ${entry.signs}`.slice(0, 120), 'Shared from Patchling Fixit.\n\n```json\n' + JSON.stringify(entry, null, 2).replace(/`/g, "'") + '\n```\n'); save(j);
 }
 // Picks something not tried before, so pressing it again finds something new.
 export async function random({ repo, where }) {
@@ -327,7 +327,7 @@ export async function random({ repo, where }) {
 export async function publish(id, title) {
   const j = jobs.get(id);
   if (j?.status !== 'review') throw new Error('Nothing to publish.');
-  if (blockReason(j)) throw new Error(`Patchling will not open this pull request because ${blockReason(j)}.`);
+  if (blockReason(j)) throw new Error(`Patchling Fixit will not open this pull request because ${blockReason(j)}.`);
   const repo = path.join(dirOf(j), 'repo');
   j.status = 'publishing'; j.error = ''; save(j);
   try {

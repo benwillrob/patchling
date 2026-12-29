@@ -11,7 +11,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     var store = Store.shared
     var body: some Scene {
-        Window("Patchling", id: "main") { ContentView(store: store).frame(minWidth: 760, minHeight: 480) }
+        Window("Patchling Fixit", id: "main") { ContentView(store: store).frame(minWidth: 760, minHeight: 480) }
             .defaultSize(width: 1080, height: 720)
         Settings { SettingsView(store: store) }
         MenuBarExtra { MenuItems(store: store) } label: {
@@ -28,10 +28,10 @@ struct MenuItems: View {
         Text(store.statusText)
         ForEach(store.jobs.filter { $0.status == "review" }.prefix(5)) { j in Button("Review: \(j.name)") { store.selection = .job(j.id); show() } }
         Divider()
-        Button("Open Patchling") { show() }
+        Button("Open Patchling Fixit") { show() }
         Button(store.paused ? "Resume" : "Pause") { Task { await store.send("pause", ["paused": !store.paused]) } }
         Divider()
-        Button("Quit Patchling") { NSApp.terminate(nil) }
+        Button("Quit Patchling Fixit") { NSApp.terminate(nil) }
     }
     func show() { openWindow(id: "main"); NSApp.activate() }
 }

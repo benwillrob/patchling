@@ -168,7 +168,7 @@ struct ChatView: View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
             Text(now?.chat.doing.isEmpty == false ? now!.chat.doing : doing).foregroundStyle(.secondary).lineLimit(1)
-            if store.state?.model.waitingFor == "Patchling" { Button("Pause Patchling") { Task { await store.send("pause-patchling", [:]) } }.help("Pauses Patchling’s fix, so this chat can use the model now") }
+            if ["Patchling Fixit", "Patchling"].contains(store.state?.model.waitingFor) { Button("Pause Patchling Fixit") { Task { await store.send("pause-patchling", [:]) } }.help("Pauses the fix in Patchling Fixit, so this chat can use the model now") }
         }.padding(.top, 2)
     }
     private var start: some View {

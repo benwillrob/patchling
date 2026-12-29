@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// Patchling and Patchling Code each load their own model, and two at once would fill the memory. So whoever wants
+// Patchling Fixit and Patchling Code each load their own model, and two at once would fill the memory. So whoever wants
 // one takes a turn here first: a small file that says which app has a model loaded. A file left by an app that
 // has quit counts for nothing.
 const file = process.env.PATCHLING_TURNS || path.join(process.env.PATCHLING_HOME && process.env.NODE_TEST_CONTEXT ? process.env.PATCHLING_HOME : path.join(os.homedir(), '.patchling'), 'model.turn');

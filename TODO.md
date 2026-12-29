@@ -46,7 +46,7 @@ Later:
 - [x] Coloured code, dimmed line numbers, and changes in green and red
 - [x] Random online fixes in their own section, and only bugs whose tests can run here
 - [x] Skip random projects that do not accept AI-written changes
-- [x] A disk image (DMG): `sh mac/dmg.sh`, open it, drag Patchling to Applications
+- [x] A disk image (DMG): `sh mac/dmg.sh`, open it, drag Patchling Fixit to Applications
 - [ ] Attach the disk image to each GitHub release
 - [ ] Sign it with an Apple Developer ID, so macOS opens it without a warning
 - [ ] Include Node and the model runner, so nothing else has to be installed first

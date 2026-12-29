@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { exec } from './exec.js';
 
-// Signing in uses GitHub's one-time code page through gh. Patchling never sees a password,
+// Signing in uses GitHub's one-time code page through gh. Patchling Fixit never sees a password,
 // and gh keeps the resulting login in the macOS keychain.
 const GH = process.env.PATCHLING_GH || 'gh';
 let proc = null, login = { state: 'idle' };

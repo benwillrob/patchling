@@ -630,7 +630,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   for (let round = 1; round <= ROUNDS && left() > 14; round++) {
     if (round > 1) log('note', `Going again with what was ruled out (round ${round} of ${ROUNDS}).`);
     const idea = await interpret();
-    if (!idea.inScope && !anyway && round === 1) return { fixed: false, outOfScope: true, title: '', tests, summary: `This is out of scope: Patchling fixes bugs and makes small additions to code that already exists. ${idea.scope}` };
+    if (!idea.inScope && !anyway && round === 1) return { fixed: false, outOfScope: true, title: '', tests, summary: `This is out of scope: Patchling Fixit fixes bugs and makes small additions to code that already exists. ${idea.scope}` };
     stage('locate');
     const hits = matches(idea);
     for (const f of pointedAt(`${issue.title}\n${issue.body || ''}\n${issue.comments || ''}`, files)) if (!TEST.test(f) && !ruledOut.has(f) && !hits.some((h) => h.file === f) && hits.length < 15) hits.unshift({ file: f, lines: 0, score: hits[0]?.score || 1, spots: [{ line: 1, near: '' }] });

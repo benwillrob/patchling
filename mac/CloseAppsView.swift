@@ -18,7 +18,7 @@ struct CloseAppsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(apps.isEmpty ? "No other apps are open" : asked ? "Still open" : "Close other apps").font(.title2.bold())
-            Text(apps.isEmpty ? "Only Patchling, menu bar apps and macOS itself are running."
+            Text(apps.isEmpty ? "Only this app, menu bar apps and macOS itself are running."
                  : asked ? "These apps have not quit yet. One may be asking you to save your work."
                  : "Untick anything you want to keep. Apps with unsaved work can still ask you to save. Menu bar apps stay open.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

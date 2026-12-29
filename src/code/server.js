@@ -25,11 +25,11 @@ const limitFrom = (v) => Math.min(maxMemoryGB, Math.max(4, Math.round((+v || 8) 
 const advice = (f) => Math.min(maxMemoryGB, f(weightsGB(modelPath()), measured(modelPath()).overheadGB));
 const nameNow = () => settings.modelName || path.basename(modelPath().split('/snapshots/')[0]).replace(/^models--.*?--/, '') || 'none';
 
-// Asks Patchling itself to pause, when its fix is what a chat is waiting for.
+// Asks Patchling Fixit itself to pause, when its fix is what a chat is waiting for.
 async function pausePatchling() {
   const t = fs.readFileSync(path.join(os.homedir(), '.patchling/token'), 'utf8').trim();
   const r = await fetch('http://127.0.0.1:4317/api/pause', { method: 'POST', headers: { 'x-token': t }, body: JSON.stringify({ paused: true }), signal: AbortSignal.timeout(5000) }).catch(() => null);
-  if (!r?.ok) throw new Error('Patchling did not answer. Pause it in its own window.');
+  if (!r?.ok) throw new Error('Patchling Fixit did not answer. Pause it in its own window.');
 }
 const at = (gb) => room(modelPath(), gb);
 const api = {

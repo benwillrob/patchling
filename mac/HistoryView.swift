@@ -49,7 +49,7 @@ struct HistoryView: View {
         .toolbar { ToolbarItem { Button("Clear History", systemImage: "trash") { confirming = true }.disabled(store.history.isEmpty) } }
         .confirmationDialog("Delete all \(store.history.count) closed fixes?", isPresented: $confirming) {
             Button("Delete All", role: .destructive) { Task { await store.send("clear-history", [:]) } }
-        } message: { Text("This removes them from Patchling only. Pull requests on GitHub are not affected.") }
+        } message: { Text("This removes them from Patchling Fixit only. Pull requests on GitHub are not affected.") }
         .task { await store.send("refresh-history", [:]) }
     }
 }

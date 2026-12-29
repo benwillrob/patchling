@@ -121,9 +121,9 @@ test('streamed answers are put together, and a broken stream is an error', async
 });
 test('only one app has a model loaded at a time', () => {
   const file = path.join(HOME, 'model.turn'); T.give(); fs.rmSync(file, { force: true }); const other = spawn('node', ['-e', 'setTimeout(()=>{},20000)']);
-  try { assert.ok(T.take('Patchling Code')); assert.equal(T.taken(), ''); T.give(); fs.writeFileSync(file, JSON.stringify({ app: 'Patchling', pid: other.pid })); assert.equal(T.taken(), 'Patchling'); assert.equal(T.take('Patchling Code'), false); T.give(); assert.ok(fs.existsSync(file)); }
+  try { assert.ok(T.take('Patchling Code')); assert.equal(T.taken(), ''); T.give(); fs.writeFileSync(file, JSON.stringify({ app: 'Patchling Fixit', pid: other.pid })); assert.equal(T.taken(), 'Patchling Fixit'); assert.equal(T.take('Patchling Code'), false); T.give(); assert.ok(fs.existsSync(file)); }
   finally { other.kill('SIGKILL'); }
-  fs.writeFileSync(file, JSON.stringify({ app: 'Patchling', pid: 999999 })); assert.ok(T.take('Patchling Code')); T.give(); assert.ok(!fs.existsSync(file));
+  fs.writeFileSync(file, JSON.stringify({ app: 'Patchling Fixit', pid: 999999 })); assert.ok(T.take('Patchling Code')); T.give(); assert.ok(!fs.existsSync(file));
 });
 test('the room for a chat follows what the model really used', () => {
   const m = path.join(bin, 'fake.gguf'), max = settings.maxContext; settings.maxContext = 32000;

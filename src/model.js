@@ -44,7 +44,7 @@ function templateOf(model) {
 }
 
 // Patchling Code works out itself how long a conversation fits, because a chat needs all the room there is.
-export const app = { name: 'Patchling', room: null };
+export const app = { name: 'Patchling Fixit', room: null };
 const roomFor = (model) => app.room?.(model) || 0;
 
 async function start(model) {
