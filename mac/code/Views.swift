@@ -76,7 +76,7 @@ struct Sidebar: View {
                 Menu("Open", systemImage: "folder.badge.plus") {
                     Button("Folder on This Mac…") { store.openFolder() }
                     Button("From GitHub…") { store.cloning = true }.disabled(store.state?.internet.blocked != false)
-                }.menuStyle(.button).buttonStyle(.glass).fixedSize().disabled(store.state == nil)
+                }.labelStyle(.titleAndIcon).menuStyle(.button).buttonStyle(.glass).fixedSize().disabled(store.state == nil)
                 Text(store.statusText).lineLimit(2).font(.callout).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 12)
         }

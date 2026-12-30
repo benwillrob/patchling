@@ -82,7 +82,8 @@ struct GitPanel: View {
     private var none: some View {
         Section {
             Text("This folder does not use git yet. With git, every version of your project is kept, and you can put it on GitHub.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack { Button("Start Using Git") { act("init") }; Button("Put It on GitHub…") { sheet = .connect }.disabled(blocked) }.disabled(!working.isEmpty)
+            Button("Start Using Git") { act("init") }.disabled(!working.isEmpty)
+            Button("Put It on GitHub…") { sheet = .connect }.disabled(blocked || !working.isEmpty)
         }
     }
     @ViewBuilder private func top(_ g: GitState) -> some View {
@@ -114,10 +115,8 @@ struct GitPanel: View {
                 if merging {
                     let open = files.filter { $0.kind == "conflict" }
                     Label(open.isEmpty ? "All conflicts are solved. Commit to finish the merge." : "\(open.count) \(open.count == 1 ? "file was" : "files were") changed on both sides.", systemImage: "arrow.triangle.merge").fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        if !open.isEmpty { Button("Ask It to Solve Them") { Task { await store.say("Solve the merge conflicts in \(open.map { "@" + $0.path }.joined(separator: " ")). Keep what both sides meant, remove the conflict marks, and test it. Do not commit.", in: chat) } }.disabled(busy) }
-                        Button("Call Off…") { asking = .call }.disabled(busy)
-                    }
+                    if !open.isEmpty { Button("Ask It to Solve Them") { Task { await store.say("Solve the merge conflicts in \(open.map { "@" + $0.path }.joined(separator: " ")). Keep what both sides meant, remove the conflict marks, and test it. Do not commit.", in: chat) } }.disabled(busy) }
+                    Button("Call Off the Merge…") { asking = .call }.disabled(busy)
                 } else { Label("A \(b) is under way. Finish it in Terminal.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
         }
