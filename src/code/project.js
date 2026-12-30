@@ -33,7 +33,7 @@ export const usesGit = async (repo) => (await run(repo, ['rev-parse', '--is-insi
 // Every file of the project, without what git ignores. Works in folders without git too.
 export async function listFiles(repo, rel = '.', signal) {
   const r = await run(repo, ['ls-files', '-co', '--exclude-standard', '--', rel], signal);
-  const files = r.code === 0 ? [...new Set(r.stdout.split('\n').filter(Boolean))].slice(0, 20000).filter((f) => fs.existsSync(path.join(repo, f))) : [];
+  const files = r.code === 0 ? [...new Set(r.stdout.split('\n').filter((f) => f && !/(^|\/)(node_modules|\.venv|venv|__pycache__)\//.test(f)))].slice(0, 20000).filter((f) => fs.existsSync(path.join(repo, f))) : [];
   if (files.length) return files;
   try { if (fs.statSync(path.join(repo, rel)).isFile()) return [rel]; } catch { return []; }
   return walk(repo, rel);

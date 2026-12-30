@@ -55,7 +55,7 @@ test('undo also covers what a command changed, and says what it cannot put back'
 test('a plan can be approved, changed or left, and approving starts the work', async () => {
   const p = project('plans'), c = C.create(p.dir, 'plan'); plan({ say: '1. Change line 2 of sum.js.' }, { say: '1. Change line 2.\n2. Test it.' }, { calls: [FIX] }, { say: 'Done.' });
   const q = await talk(c, 'fix sum', (x) => (x.kind === 'plan' ? (asked().length === 1 ? 'say:test it too' : 'pick:Go Ahead') : 'no')); assert.deepEqual(q.map((x) => x.kind), ['plan', 'plan']);
-  assert.equal(c.mode, 'edits'); assert.match(p.read('sum.js'), /a \+ b/); assert.match(JSON.stringify(asked()[1].messages.at(-1)), /Planning only[\s\S]*test it too/); assert.match(asked()[2].messages.at(-1).content, /Planning is over/);
+  assert.equal(c.mode, 'auto'); assert.match(p.read('sum.js'), /a \+ b/); assert.match(JSON.stringify(asked()[1].messages.at(-1)), /Planning only[\s\S]*test it too/); assert.match(asked()[2].messages.at(-1).content, /Planning is over/);
 });
 test('it can ask a question, and keeps a to-do list', async () => {
   const p = project('ask'), c = C.create(p.dir); plan({ calls: [['todo', { items: [{ text: 'Pick a colour', status: 'in_progress' }, { text: 'Use it', status: 'todo' }] }], ['ask_person', { question: 'Which colour?', options: ['Red', 'Blue'] }]] }, { calls: [['ask_person', { question: 'And the size?' }]] }, { say: 'ok' });
@@ -81,7 +81,7 @@ test('commands, skills and helpers of a project are found and used', async () =>
   assert.deepEqual(parts('no head').body, 'no head'); assert.equal(await fill('a $2 $9.', 'x "y z"', () => ''), 'a y z .');
 });
 test('a helper that changes files does it in the open, and undo covers it', async () => {
-  const p = project('worker', { ...FILES, '.claude/agents/fixer.md': '---\ndescription: Fixes\n---\nFix it.' }), c = C.create(p.dir); plan({ calls: [['agent', { task: 'fix sum', agent: 'fixer' }]] }, { calls: [FIX] }, { say: 'Fixed.' }, { say: 'ok' });
+  const p = project('worker', { ...FILES, '.claude/agents/fixer.md': '---\ndescription: Fixes\n---\nFix it.' }), c = C.create(p.dir, 'ask'); plan({ calls: [['agent', { task: 'fix sum', agent: 'fixer' }]] }, { calls: [FIX] }, { say: 'Fixed.' }, { say: 'ok' });
   const q = await talk(c, 'go'); assert.deepEqual(q.map((x) => x.title), ['Change sum.js?']); assert.ok(c.items.some((i) => i.kind === 'change' && i.state === 'done')); C.undo(c.id); assert.equal(p.read('sum.js'), FILES['sum.js']);
 });
 test('hooks run only after the person agreed, and can stop, inform and tidy up', async () => {
@@ -116,7 +116,7 @@ rl.createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.
   plan({ calls: [['mcp', { server: 'far', tool: 'ping' }]] }, { say: 'ok' }); await talk(d, 'ping'); assert.equal(told(), 'pong s1'); await C.send(d.id, '/mcp remove far'); assert.ok(!fs.readFileSync(CUSTOM, 'utf8').includes('far')); web.close();
 });
 test('background commands run on, can be read and stopped', async () => {
-  const p = project('tasks', { ...FILES, 'serve.js': "import http from 'node:http';\nhttp.createServer((q, r) => r.end('hello')).listen(0, function () { console.log('port ' + this.address().port); });\n" }), c = C.create(p.dir); plan({ calls: [['run', { command: 'node serve.js', background: true }]] }, { say: 'It runs.' });
+  const p = project('tasks', { ...FILES, 'serve.js': "import http from 'node:http';\nhttp.createServer((q, r) => r.end('hello')).listen(0, function () { console.log('port ' + this.address().port); });\n" }), c = C.create(p.dir, 'ask'); plan({ calls: [['run', { command: 'node serve.js', background: true }]] }, { say: 'It runs.' });
   const q = await talk(c, 'start it'); assert.equal(q[0].title, 'Run this in the background?'); const id = tasksOf(c.id)[0].id, port = told().match(/port (\d+)/)[1]; assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), 'hello');
   plan({ calls: [['background', { id }], ['background', { id, stop: true }]] }, { say: 'ok' }); await talk(c, 'stop it'); assert.match(asked()[1].messages.at(-2).content, /Still running/); assert.equal(tasksOf(c.id)[0].state, 'stopped'); await assert.rejects(fetch(`http://127.0.0.1:${port}`));
   const other = C.create(project('tasks2').dir); plan({ calls: [['background', { id }]] }, { say: 'ok' }); await talk(other, 'peek'); assert.match(told(), /no background command/); stopTasks();
@@ -139,7 +139,7 @@ test('the typed commands do what they say', async () => {
 test('the terminal version answers, asks and goes on with a chat', async () => {
   const p = project('cli'), home = fs.mkdtempSync(path.join(temp, 'clihome-')), port = 4700 + (process.pid % 900), cli = path.join(import.meta.dirname, '../src/code/cli.js'); fs.mkdirSync(path.join(home, 'bin'));
   for (const f of fs.readdirSync(bin)) fs.copyFileSync(path.join(bin, f), path.join(home, 'bin', f)); const env = { ...process.env, PATCHLING_HOME: home, PATCHLING_CODE_PORT: String(port), PATCHLING_CODE_ALONE: '1', PATCHLING_TURNS: path.join(home, 'turn'), NODE_TEST_CONTEXT: '' };
-  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ model: settings.model, memoryCapGB: settings.memoryCapGB, idleSeconds: 60, maxSteps: 60, maxContext: 32000 }));
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ model: settings.model, memoryCapGB: settings.memoryCapGB, idleSeconds: 60, maxSteps: 60, maxContext: 32000, mode: 'ask' }));
   const run = (args, input = '') => new Promise((ok) => { const c = spawn(process.execPath, [cli, ...args], { cwd: p.dir, env }); let out = '', err = ''; c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (err += d)); c.on('exit', (code) => ok({ code, out, err })); if (typeof input === 'string') c.stdin.end(input); else input(c, () => out); });
   assert.match((await run(['--help'])).out, /--output-format/); assert.equal((await run(['--nope'])).code, 2); const planFile = path.join(bin, 'plan.json');
   const steps = (...x) => { plan(...x); fs.copyFileSync(planFile, path.join(home, 'bin', 'plan.json')); };
@@ -173,12 +173,12 @@ test('a program that opens a window gets a button, and the model is told what re
   const files = { ...FILES, 'game.sh': '# uses pygame\nif [ -f ran ]; then echo ready; sleep 3.6; echo clicked wrong >&2; sleep 30; fi\ntouch ran\nkill -ABRT $$\n', 'plain.sh': 'kill -ABRT $$\n' };
   const p = project('window', files), c = C.create(p.dir); C.setMode(c.id, 'auto');
   plan({ calls: [['run', { command: 'sh game.sh' }]] }, { say: 'It is open.' }); let q = await talk(c, 'start the game');
-  assert.deepEqual(q.map((x) => [x.kind, x.options, x.always]), [['window', ['Open It'], undefined]]); assert.match(told(), /Its window is open now, as b\d+\..*Do not start it again[^]*ready/); assert.equal(tasksOf(c.id).at(-1).state, 'running');
+  assert.deepEqual(q.map((x) => [x.kind, x.options, x.always]), [['window', ['Open It'], 'Always Open Them Here']]); assert.match(told(), /Its window is open now, as b\d+\..*Do not start it again[^]*ready/); assert.equal(tasksOf(c.id).at(-1).state, 'running');
   // What it prints while it is used reaches the model with the next message.
   await new Promise((r) => setTimeout(r, 900)); plan({ say: 'I see.' }); await talk(c, 'it does nothing'); assert.match(told(), /While the person used the window of b\d+ \(sh game\.sh\)[^]*clicked wrong[^]*it does nothing/); stopTasks();
   // When this engine was started by something that may control the Mac, a window would get that right too, so none is opened.
   borrowed.check = async () => true; fs.rmSync(path.join(p.dir, 'ran')); plan({ calls: [['run', { command: 'sh game.sh', window: true }]] }, { say: 'x' }); await talk(c, 'now?'); assert.match(told(), /would get the same right/); assert.ok(!fs.existsSync(path.join(p.dir, 'ran'))); fs.writeFileSync(path.join(p.dir, 'ran'), ''); borrowed.check = async () => false;
-  // No is no, and is not taken for a mistake in the code. It is asked every time, whatever is allowed.
+  // No is no, and is not taken for a mistake in the code. Allowing one command does not allow its window.
   fs.rmSync(path.join(p.dir, 'ran')); plan({ calls: [['run', { command: 'sh game.sh', window: true }]] }, { say: 'x' }); q = await talk(c, 'again', () => 'no'); assert.equal(q.length, 1); assert.match(c.messages.filter((m) => m.role === 'tool').at(-1).content, /says nothing about the code/); assert.ok(!fs.existsSync(path.join(p.dir, 'ran')));
   assert.equal(decide('auto', 'run', { command: 'make', window: true }, ['make']), 'ask'); assert.equal(decide('plan', 'run', { command: 'make', window: true }), 'planning');
   // Another program that ends that way is not asked about, only explained. In the background it is noticed too.

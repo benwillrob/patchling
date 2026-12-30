@@ -17,7 +17,7 @@ import { checkFolder, listFiles, search } from '../src/code/project.js';
 import { learn, room } from '../src/code/room.js';
 
 test('a chat reads, asks before it changes something, tests it and can be undone', async () => {
-  const p = project('fix'), c = C.create(p.dir);
+  const p = project('fix'), c = C.create(p.dir, 'ask');
   plan({ thought: 'Look first.', calls: [['read_file', { path: 'sum.js' }]] }, { say: 'It subtracts.', calls: [FIX] }, { calls: [['run', { command: 'npm test --silent' }]] }, { say: 'Fixed: `sum` now adds.' });
   const q = await talk(c, 'sum(2, 2) gives 0, fix it');
   assert.deepEqual(q.map((x) => x.kind), ['change', 'command']); assert.match(p.read('sum.js'), /a \+ b/); assert.equal(c.title, 'sum(2, 2) gives 0, fix it');
@@ -30,7 +30,7 @@ test('a chat reads, asks before it changes something, tests it and can be undone
   plan({ say: 'Right.' }); await talk(c, 'thanks'); assert.match(JSON.stringify(c.messages), /person undid your last changes[^]*sum\.js/);
 });
 test('a no changes nothing and ends the turn, and a message instead says what to do', async () => {
-  const p = project('no'), c = C.create(p.dir); plan({ calls: [FIX, ['run', { command: 'npm test' }]] });
+  const p = project('no'), c = C.create(p.dir, 'ask'); plan({ calls: [FIX, ['run', { command: 'npm test' }]] });
   await talk(c, 'fix sum', () => 'no'); assert.equal(p.read('sum.js'), FILES['sum.js']); assert.deepEqual(kinds(c), ['user', 'change:refused']);
   assert.equal(C.summary(c).status, 'idle'); assert.equal(C.summary(c).canUndo, false);
   plan({ calls: [FIX] }, { say: 'Fine, I only explain.' }); await talk(c, 'again', () => 'say:only explain it');
@@ -45,7 +45,7 @@ test('planning changes nothing, and working alone still asks for the internet', 
   const q = await talk(c, 'do it', () => 'no'); assert.deepEqual(q.map((x) => x.kind), ['internet']); assert.equal(q[0].always, ''); assert.match(p.read('sum.js'), /a \+ b/);
 });
 test('allowing always is remembered for changes in this chat and for that one command in this folder', async () => {
-  const p = project('always'), c = C.create(p.dir); plan({ calls: [FIX, ['write_file', { path: 'new/a.js', content: 'export const a = 1;' }]] }, { calls: [['run', { command: 'npm test --silent' }]] }, { say: 'ok' });
+  const p = project('always'), c = C.create(p.dir, 'ask'); plan({ calls: [FIX, ['write_file', { path: 'new/a.js', content: 'export const a = 1;' }]] }, { calls: [['run', { command: 'npm test --silent' }]] }, { say: 'ok' });
   assert.equal((await talk(c, 'go', () => 'always')).length, 2); assert.equal(c.mode, 'edits'); assert.equal(p.read('new/a.js'), 'export const a = 1;\n');
   const d = C.create(p.dir, 'ask'); plan({ calls: [['run', { command: 'npm test --silent' }]] }, { calls: [['run', { command: 'npm test' }]] }, { say: 'ok' });
   assert.deepEqual((await talk(d, 'test it')).map((x) => x.command), ['npm test']);

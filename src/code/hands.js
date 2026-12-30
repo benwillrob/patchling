@@ -66,7 +66,9 @@ export const maySee = async (ask = false) => (there() ? (await hands({ do: 'mays
 
 // A program with a window runs next to the person's other apps. When whoever started this engine may control the Mac or
 // see the screen, macOS gives that program the same right, and it could follow what is typed. Then no window is opened.
-export const borrowed = { check: () => new Promise((ok) => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('ApplicationServices'); ObjC.import('CoreGraphics'); [$.AXIsProcessTrusted(), $.CGPreflightListenEventAccess(), $.CGPreflightScreenCaptureAccess()].some((x) => !!x)"], { timeout: 5000 }, (e, out) => ok(e ? true : /true/.test(out)))) };
+const RIGHTS = `ObjC.import('CoreGraphics'); ObjC.import('ApplicationServices'); ${['AXIsProcessTrusted', 'CGPreflightListenEventAccess', 'CGPreflightScreenCaptureAccess'].map((f) => `ObjC.bindFunction('${f}', ['bool', []]);`).join(' ')} [$.AXIsProcessTrusted(), $.CGPreflightListenEventAccess(), $.CGPreflightScreenCaptureAccess()].map(Number).join('')`;
+// Only a clear "none of the three" counts as safe.
+export const borrowed = { check: () => new Promise((ok) => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', RIGHTS], { timeout: 20000 }, (e, out) => ok(e || String(out).trim() !== '000'))) };
 
 // ---- What the model reads
 
