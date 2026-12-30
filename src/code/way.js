@@ -15,11 +15,14 @@ export const names = { resolve }; // the tests have sites of their own
 const ways = new Set();
 export const closeWays = () => { for (const w of [...ways]) w.close(); };
 
+// Servers on this Mac, such as the one of a page being built, can only be reached while a page of the project is open (`local`).
+// A website must not get at them.
+const HERE = /^(?:localhost|127\.0\.0\.1|\[?::1\]?)$/i;
 // `may` says whether a site is allowed. Other programs on this Mac must not get out this way, so it takes a password.
 export async function openWay(may = () => true) {
-  const user = 'patchling', pass = crypto.randomBytes(18).toString('hex'), want = Buffer.from(`Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`), open = new Set();
+  const user = 'patchling', pass = crypto.randomBytes(18).toString('hex'), want = Buffer.from(`Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`), open = new Set(), w = {};
   const own = (q) => { const got = Buffer.from(String(q.headers['proxy-authorization'] || '')); return got.length === want.length && crypto.timingSafeEqual(got, want); };
-  const to = async (host) => { host = host.replace(/^\[|\]$/g, ''); if (!guard.online() || !may(host)) throw new Error('not allowed'); const ip = await names.resolve(host); if (!guard.online()) throw new Error('not allowed'); return ip; };
+  const to = async (host) => { host = host.replace(/^\[|\]$/g, ''); if (HERE.test(host)) { if (w.local) return host; throw new Error('not allowed'); } if (!guard.online() || !may(host)) throw new Error('not allowed'); const ip = await names.resolve(host); if (!guard.online()) throw new Error('not allowed'); return ip; };
   const keep = (s) => { open.add(s); s.on('close', () => open.delete(s)); s.on('error', () => {}); return s; };
   const server = http.createServer(async (q, r) => {
     if (!own(q)) { r.writeHead(407, { 'proxy-authenticate': 'Basic realm="patchling"', 'content-length': 0 }); return r.end(); }
@@ -38,5 +41,5 @@ export async function openWay(may = () => true) {
     } catch { s.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'); }
   });
   await new Promise((ok, no) => { server.once('error', no); server.listen(0, '127.0.0.1', ok); }); server.unref();
-  const w = { port: server.address().port, user, pass, close() { ways.delete(w); server.close(); for (const s of open) s.destroy(); } }; ways.add(w); return w;
+  Object.assign(w, { port: server.address().port, user, pass, local: false, close() { ways.delete(w); server.close(); for (const s of open) s.destroy(); } }); ways.add(w); return w;
 }

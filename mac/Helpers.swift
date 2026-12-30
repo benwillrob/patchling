@@ -21,7 +21,7 @@ struct HelpersSection: View {
             ForEach(here) { h in
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Helper for \(h.name)").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Text("Helper for \(h.name)").fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                         Text(result(h)).font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
@@ -33,7 +33,7 @@ struct HelpersSection: View {
             ForEach((offers ?? []).filter { o in !here.contains { $0.model == o.model } }) { o in
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Helper for \(o.name)").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Text("Helper for \(o.name)").fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                         Text("From \(o.by). \(size(o.sizeGB)) download, and as much memory while it runs").font(.callout).foregroundStyle(.secondary).monospacedDigit()
                         if !o.blocked.isEmpty { Text(o.blocked).font(.callout).foregroundStyle(.orange) }
                     }

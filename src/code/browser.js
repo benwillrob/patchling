@@ -16,10 +16,14 @@ export function closeBrowser(id) { const b = open.get(id); if (!b) return; open.
 export const closeOnline = () => { for (const [id, b] of [...open]) if (b.web) closeBrowser(id); };
 export const closeBrowsers = () => { for (const id of [...open.keys()]) closeBrowser(id); };
 
+// Online, everything goes through the checked way out, addresses of this Mac too. A page opens no windows, because nobody would
+// watch those, and Chrome keeps its own talk with Google to itself.
+const ONLINE = '--proxy-bypass-list="<-loopback>" --block-new-web-contents --force-webrtc-ip-handling-policy=disable_non_proxied_udp --disable-domain-reliability --disable-client-side-phishing-detection --disable-default-apps --no-pings --metrics-recording-only --disable-features=AutofillServerCommunication,OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,Translate,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,NetworkTimeServiceQuerying,SigninInterceptBubble,DiceWebSigninInterception';
+const own = (url) => /^(?:file|about|data|blob):/.test(url) || HERE.test(url);
 async function start(id, { repo, tmp, hide, web, may }) {
   fs.mkdirSync(tmp, { recursive: true }); const dir = fs.mkdtempSync(path.join(fs.realpathSync(tmp), 'browser-'));
   const way = web ? await openWay(may) : null;
-  const { cmd, args, cwd, env } = wrap(repo, tmp, `exec "$CHROME" ${FLAGS} ${way ? `--proxy-server=http://127.0.0.1:${way.port} ` : ''}--remote-debugging-pipe --user-data-dir="$DIR/profile" about:blank`, { write: false, local: true, browser: true, hide, extra: { CHROME, DIR: dir, TMPDIR: `${dir}/` } });
+  const { cmd, args, cwd, env } = wrap(repo, tmp, `exec "$CHROME" ${FLAGS} ${way ? `--proxy-server=http://127.0.0.1:${way.port} ${ONLINE} ` : ''}--remote-debugging-pipe --user-data-dir="$DIR/profile" about:blank`, { write: false, local: way ? way.port : true, browser: true, hide, extra: { CHROME, DIR: dir, TMPDIR: `${dir}/` } });
   const p = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] }), b = { said: [], hide: JSON.stringify(hide || []), dead: '', web: !!web }, waiting = new Map(); let n = 0, left = [];
   b.end = (why) => { if (b.dead) return; b.dead = why; for (const w of waiting.values()) w.no(new Error(why)); waiting.clear(); if (open.get(id) === b) open.delete(id); clearTimeout(b.timer); way?.close(); p.kill('SIGKILL'); for (const s of [p.stdio[3], p.stdio[4]]) s?.destroy(); };
   p.on('error', () => b.end('The browser could not start.')); p.on('exit', () => { b.end('The browser stopped.'); setTimeout(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }), 300).unref(); });
@@ -31,7 +35,10 @@ async function start(id, { repo, tmp, hide, web, may }) {
   const hear = (m) => {
     if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); return m.error ? w?.no(new Error(m.error.message)) : w?.yes(m.result); }
     // Online, each request is held until it is let through, because that is the only way to hand Chrome the password.
-    if (m.method === 'Fetch.requestPaused') return void b.send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {});
+    if (m.method === 'Fetch.requestPaused') {
+      if (m.params.resourceType === 'Document' && m.params.frameId === b.page && !own(m.params.request.url)) way.local = false; // a website takes over
+      return void b.send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {});
+    }
     if (m.method === 'Fetch.authRequired') return void b.send('Fetch.continueWithAuth', { requestId: m.params.requestId, authChallengeResponse: way && m.params.authChallenge.source === 'Proxy' ? { response: 'ProvideCredentials', username: way.user, password: way.pass } : { response: 'CancelAuth' } }).catch(() => {});
     const x = m.params, at = (f) => (f?.url ? ` (${f.url.split('/').at(-1) || f.url}:${f.lineNumber + 1})` : ''), say = (t) => { if (b.said.length < 40) b.said.push(clip(t, 400)); };
     if (m.method === 'Runtime.consoleAPICalled') say(`${x.type}: ${x.args.map((a) => a.value ?? a.description ?? a.type).join(' ')}${at(x.stackTrace?.callFrames[0])}`);
@@ -42,7 +49,7 @@ async function start(id, { repo, tmp, hide, web, may }) {
   p.stdio[4].on('data', (d) => { for (let i; (i = d.indexOf(0)) >= 0; d = d.subarray(i + 1)) { const s = Buffer.concat([...left, d.subarray(0, i)]).toString(); left = []; try { hear(JSON.parse(s)); } catch {} } if (d.length) left.push(d); });
   try {
     const { targetInfos } = await b.send('Target.getTargets'), page = targetInfos.find((t) => t.type === 'page')?.targetId || (await b.send('Target.createTarget', { url: 'about:blank' })).targetId;
-    b.session = (await b.send('Target.attachToTarget', { targetId: page, flatten: true })).sessionId; for (const d of ['Page', 'Runtime', 'Log']) await b.send(`${d}.enable`); if (way) await b.send('Fetch.enable', { handleAuthRequests: true, patterns: [{ urlPattern: '*' }] });
+    b.page = page; b.way = way; b.session = (await b.send('Target.attachToTarget', { targetId: page, flatten: true })).sessionId; for (const d of ['Page', 'Runtime', 'Log']) await b.send(`${d}.enable`); if (way) await b.send('Fetch.enable', { handleAuthRequests: true, patterns: [{ urlPattern: '*' }] });
   } catch (e) { b.end(e.message); throw e; }
   open.set(id, b); return b;
 }
@@ -83,7 +90,7 @@ export async function step(id, { act, url, number, text }, { repo, tmp, hide, si
   clearTimeout(b.timer); const stop = () => closeBrowser(id); signal?.addEventListener('abort', stop, { once: true });
   try {
     if (act === 'open') {
-      b.said.length = 0; const r = await b.send('Page.navigate', { url }, 30000); if (r.errorText) throw new Error(HERE.test(url) ? 'The page did not open. If it needs a server, start that first with run and background set to true.' : `The page could not be opened (${r.errorText}).`); await settle(b);
+      b.said.length = 0; if (b.way) b.way.local = own(url); const r = await b.send('Page.navigate', { url }, 30000); if (r.errorText) throw new Error(HERE.test(url) ? 'The page did not open. If it needs a server, start that first with run and background set to true.' : `The page could not be opened (${r.errorText}).`); await settle(b);
     } else if (act === 'click' || act === 'type') {
       const at = !number && act === 'click' && String(text || '').match(/^\s*(\d+)\s*,\s*(\d+)\s*$/), e = at ? { x: +at[1], y: +at[2] } : await value(b, FIND(number, act === 'click' ? text : ''));
       if (e.none) throw new Error(`There is nothing like that to use. Pick a number from this list.\n\n${await show(b)}`); if (e.off) throw new Error('That is switched off, so it cannot be used now.');
@@ -114,7 +121,7 @@ async function key(b, name) {
 export async function glance(url, { repo, tmp, hide, signal, may }) {
   const id = `glance-${Math.random()}`, b = await start(id, { repo, tmp, hide, web: true, may }), stop = () => closeBrowser(id); signal?.addEventListener('abort', stop, { once: true });
   try {
-    const r = await b.send('Page.navigate', { url }, 30000); if (r.errorText) throw new Error(HERE.test(url) ? 'The page did not open. If it needs a server, start that first with run and background set to true.' : 'The page could not be opened.'); await settle(b, 1500);
+    b.way.local = own(url); const r = await b.send('Page.navigate', { url }, 30000); if (r.errorText) throw new Error(HERE.test(url) ? 'The page did not open. If it needs a server, start that first with run and background set to true.' : 'The page could not be opened.'); await settle(b, 1500);
     const p = await value(b, LIST); return { png: await shot(id), said: clip([...new Set(b.said)].join('\n'), 2500), text: clip(p.text.trim(), 2500) };
   } catch (e) { if (signal?.aborted) throw new Error('stopped'); throw e; } finally { signal?.removeEventListener('abort', stop); closeBrowser(id); }
 }
