@@ -14,7 +14,7 @@ import { budget, learned, room } from './room.js';
 import { isRemote } from '../remote.js';
 import { needOnline, online, OFF } from './policy.js';
 import { tidy } from '../labels.js';
-import { setupOf, setUp } from './setup.js';
+import { setupOf, setUp } from '../setup.js';
 import { checkFolder, listFiles, search, about, mentioned, person } from './project.js';
 import { plan, write, remember, undo as putBack } from './edits.js';
 import { decide, MODES, INSTALLS, WINDOWS } from './rules.js';

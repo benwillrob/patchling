@@ -4,6 +4,8 @@ import { createPlanner, smallestGB, PER_TOKEN, sizeOf, tokensIn, weightsGB, free
 import { createCaseFile, fits, ASK_NOTES, DEFERRED } from './cycle.js';
 import { callTool, clip, suspicious } from './tools.js';
 import { settings, modelPath } from './config.js';
+import { learned, perToken, SPARE } from './room.js';
+import { setupOf } from './setup.js';
 import { changeText } from './rewrite.js';
 
 // True when the model states a cause, not when it wonders about one or rules one out.
@@ -18,7 +20,8 @@ const LIMIT = 5, STUCK = 2;
 export function createWorker({ dir, signal, log, gate, paused, warn }) {
   const model = modelPath(), weights = weightsGB(model), least = smallestGB(weights), gguf = model.endsWith('.gguf') || /\/blobs\//.test(model);
   if (settings.memoryCapGB < least) throw new Error(`This model needs a memory limit of at least ${least} GB. Raise the limit, or pick a smaller model in Models.`);
-  const plan = createPlanner({ weightsGB: weights, overheadGB: measured(model).overheadGB, capGB: () => settings.memoryCapGB, maxTokens: settings.maxContext, freeGB, usedGB: () => stats.memoryGB });
+  // llama.cpp says itself what a conversation takes. For Qwen4 that is far less than the careful guess, so more fits.
+  const each = perToken(model), plan = createPlanner({ weightsGB: weights, overheadGB: each ? SPARE : measured(model).overheadGB, ...(each && { perToken: each }), capGB: () => settings.memoryCapGB, maxTokens: settings.maxContext, freeGB, usedGB: () => stats.memoryGB });
   // Never plan for more than the model was loaded with, even if the limit is raised during a fix.
   const budget = () => Math.min(plan.budget(), stats.context || Infinity);
   const reply = 1200; let taken = 0;
@@ -95,7 +98,7 @@ export function createWorker({ dir, signal, log, gate, paused, warn }) {
         messages.push({ role: 'assistant', content: '', tool_calls: calls });
       } else {
         let r;
-        try { r = await chat(messages, tools, { signal, model, think, maxTokens: think ? 1000 : 3000 }); crashes = 0; } catch (e) {
+        try { r = await chat(messages, tools, { signal, model, think: think && setupOf(model)?.think !== false, maxTokens: think ? 1000 : 3000 }); crashes = 0; learned(model); } catch (e) {
           if (signal.aborted) throw e;
           if (paused()) continue; // Pause unloads the model mid-step; redo the step on resume.
           if (++crashes > 2) throw e;
@@ -113,7 +116,7 @@ export function createWorker({ dir, signal, log, gate, paused, warn }) {
           continue;
         }
         think = false;
-        plan.observe(r.peakGB, r.usage.total_tokens);
+        if (!each) plan.observe(r.peakGB, r.usage.total_tokens);
         record(model, { read: r.usage.prompt_tokens - (r.usage.prompt_tokens_details?.cached_tokens ?? 0), written: r.usage.completion_tokens, seconds: r.seconds, spareGB: r.peakGB - weights - r.usage.total_tokens * PER_TOKEN });
         const thought = (m.reasoning || m.reasoning_content || '').trim();
         if (thought) log('thought', thought);

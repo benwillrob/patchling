@@ -5,5 +5,5 @@
   "type": "module",
   "private": true,
   "bin": { "patchling-code": "src/code/cli.js" },
-  "scripts": { "test": "PATCHLING_HOME=$(mktemp -d) node --test test/*.test.js", "app": "sh mac/build.sh", "code": "sh mac/code/build.sh" }
+  "scripts": { "test": "PATCHLING_NO_SETUP=1 PATCHLING_HOME=$(mktemp -d) node --test test/*.test.js", "app": "sh mac/build.sh", "code": "sh mac/code/build.sh" }
 }

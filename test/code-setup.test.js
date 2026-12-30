@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { asked, plan, project, talk } from './code.fake.js';
 import { settings } from '../src/config.js';
-const S = await import('../src/code/setup.js'), C = await import('../src/code/chat.js');
+const S = await import('../src/setup.js'), C = await import('../src/code/chat.js');
 const id = settings.model, reads = { calls: [['read_file', { path: 'notes.txt' }]] }, heron = { say: 'A heron.' }, list = { calls: [['todo', { items: [{ text: 'Read', status: 'todo' }] }]] };
 const chat = async (name, ...answers) => { S.forget(id); const c = C.create(project(name).dir); plan(...answers, { say: 'Hello.' }); await talk(c, 'hi'); return c; }, notes = (c) => c.items.filter((i) => i.kind === 'note').map((i) => i.text);
 

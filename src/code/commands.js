@@ -9,7 +9,7 @@ import { clip } from '../tools.js';
 import { budget } from './room.js';
 import { inspect, isRemote, join, leave } from '../remote.js';
 import { block, online, state } from './policy.js';
-import { forget } from './setup.js';
+import { forget } from '../setup.js';
 import { agents, commands, fill, instructions, memoryFile, noted, skills } from './extras.js';
 import { closeAll, connect } from './mcp.js';
 import { CUSTOM, custom, editCustom, trust } from './custom.js';

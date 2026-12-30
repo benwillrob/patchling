@@ -19,17 +19,17 @@ export const comfortableGB = (weights, overhead = OVERHEAD) => half((weights + o
 export const contextFor = (weights, limitGB, most, overhead = OVERHEAD) => Math.round(Math.min(most, Math.max(4000, (limitGB * FILL - weights - overhead) / PER_TOKEN)));
 
 // Works out how long the conversation may get before the model would run out of room.
-export function createPlanner({ weightsGB, capGB, maxTokens, overheadGB = OVERHEAD, freeGB = () => Infinity, usedGB = () => 0 }) {
+export function createPlanner({ weightsGB, capGB, maxTokens, overheadGB = OVERHEAD, freeGB = () => Infinity, usedGB = () => 0, perToken = PER_TOKEN }) {
   let overhead = overheadGB, caution = 1;
   return {
     budget() {
       // The Mac may have less to give than the limit allows, so leave 2 GB for everything else.
       const base = weightsGB + overhead, limit = typeof capGB === 'function' ? capGB() : capGB;
       const real = Math.max(usedGB(), 0) + Math.max(0, freeGB() - 2);
-      const room = (Math.min(limit, usedGB() ? real : Math.max(real, base)) * FILL - base) / PER_TOKEN;
+      const room = (Math.min(limit, usedGB() ? real : Math.max(real, base)) * FILL - base) / perToken;
       return Math.round(Math.min(maxTokens, Math.max(4000, room * caution)));
     },
-    observe(peakGB, tokens) { overhead = Math.max(overhead, Math.min(4, peakGB - weightsGB - tokens * PER_TOKEN)); },
+    observe(peakGB, tokens) { overhead = Math.max(overhead, Math.min(4, peakGB - weightsGB - tokens * perToken)); },
     ranOut() { caution = Math.max(0.4, caution * 0.7); },
   };
 }

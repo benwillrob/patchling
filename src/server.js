@@ -10,8 +10,10 @@ import { overview } from './compat.js';
 import { PER_TOKEN, weightsGB, smallestGB, comfortableGB } from './memory.js';
 import { measured } from './measured.js';
 import * as library from './library.js';
-import { bench, startBench, cancelBench } from './bench.js';
-import { download, startDownload, fetchModel, cancelDownload, checkToken } from './suggest.js';
+import { bench, startBench, startHelperBench, cancelBench } from './bench.js';
+import { helperApi } from './helperapi.js';
+import { room } from './room.js';
+import { arrived, download, startDownload, fetchModel, cancelDownload, checkToken } from './suggest.js';
 import { browse, pick } from './shop.js';
 import * as A from './account.js';
 import { awake, setAwake } from './caffeine.js';
@@ -23,8 +25,13 @@ const summary = ({ log, diff, tree, ...j }) => ({ ...j, last: log.findLast((l) =
 const sizeAdvice = (f = comfortableGB) => Math.min(maxMemoryGB, f(weightsGB(modelPath()), measured(modelPath()).overheadGB));
 const limitFrom = (v) => Math.min(maxMemoryGB, Math.max(4, Math.round((+v || 8) * 2) / 2));
 
+// Helpers: a small model that guesses ahead for the one that fixes.
+const busy = () => !!J.worker.current, helpers = helperApi({ free: () => { if (busy()) throw new Error('Wait for the current fix to finish, or stop it.'); if (bench.running) throw new Error('The benchmark is still running.'); }, test: (m) => { startHelperBench(m, { busy }); } });
+arrived.tell = (dir, what) => { if (what?.after && !busy() && !bench.running) helpers.measure(what).catch(() => {}); };
+
 const api = {
-  'GET state': () => ({ model: { ...stats, name: settings.modelName || path.basename(modelPath().split('/snapshots/')[0]).replace(/^models--.*?--/, '') || 'none', id: modelPath() }, worker: J.worker, caffeine: awake(), bench, download, library: { local: library.localCount(), shared: library.info.shared, status: library.info.status }, maxMemoryGB, room: { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext }, comfortGB: sizeAdvice(), leastGB: sizeAdvice(smallestGB), settings, jobs: [...J.jobs.values()].sort((a, b) => b.created - a.created).map(summary) }),
+  ...helpers.api,
+  'GET state': () => ({ model: { ...stats, name: settings.modelName || path.basename(modelPath().split('/snapshots/')[0]).replace(/^models--.*?--/, '') || 'none', id: modelPath() }, worker: J.worker, caffeine: awake(), bench, download, library: { local: library.localCount(), shared: library.info.shared, status: library.info.status }, maxMemoryGB, room: room(modelPath()) ? { baseGB: 0, perToken: 0, most: room(modelPath()) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext }, comfortGB: sizeAdvice(), leastGB: sizeAdvice(smallestGB), settings, jobs: [...J.jobs.values()].sort((a, b) => b.created - a.created).map(summary) }),
   'GET repos': () => github.listRepos(),
   'GET issues': (q) => { need(q.repo); return github.listIssues(q.repo); },
   'GET job': (q) => { const j = J.jobs.get(q.id); if (!j) throw new Error('Not found'); return j; },

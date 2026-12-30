@@ -2,7 +2,7 @@ import path from 'node:path';
 import { HOME, readJSON, writeJSON } from './config.js';
 import { chat, stats, unload } from './model.js';
 import { freeGB } from './memory.js';
-import { forced } from './helpers.js';
+import { forced, measuredHelper } from './helpers.js';
 
 // A short, optional test that really runs each model: how fast it reads and writes, how much
 // memory it takes, and how many of three small bugs it can find. One model at a time.
@@ -39,7 +39,7 @@ export function found(message, bug) {
 
 let stop = null;
 export function cancelBench() { stop?.abort(); }
-export function startBench(models, { busy }) {
+export function startBench(models, { busy, work = one, keeps = keep }) {
   if (bench.running) throw new Error('The benchmark is already running.');
   if (busy()) throw new Error('Wait for the current fix to finish, or stop it, then run the benchmark.');
   if (!models.length) throw new Error('No installed model fits your memory limit.');
@@ -49,8 +49,8 @@ export function startBench(models, { busy }) {
     for (const m of models) {
       if (signal.aborted) break;
       Object.assign(bench, { name: m.name, index: bench.index + 1 });
-      let r; try { r = await one(m, signal); } catch (e) { if (signal.aborted) break; r = { error: e.message }; }
-      keep(m.id, r);
+      let r; try { r = await work(m, signal); } catch (e) { if (signal.aborted) break; r = { error: e.message }; }
+      keeps(m.id, r);
       unload();
     }
     bench.note = signal.aborted ? 'Stopped. Finished results were kept.' : '';
@@ -78,6 +78,11 @@ export async function speed(go) {
   const b = await go([{ role: 'user', content: 'Explain in about 150 words how a binary search works.' }], { max: 160 });
   return { read, write: b.usage.completion_tokens / Math.max(0.1, b.seconds - b.usage.prompt_tokens / read), peakGB: Math.max(a.peakGB, b.peakGB) };
 }
+// The same, for a model and its helper.
+export const startHelperBench = (m, { busy }) => startBench([m], { busy, keeps: (id, r) => measuredHelper(id, r.error ? { problem: r.error } : r), work: (m, signal) => {
+  if (freeGB() + stats.memoryGB < m.needsGB) throw new Error('Not enough free memory just now. Close some apps and try again.');
+  return withHelper((messages, o = {}) => chat(messages, [], { signal, model: m.id, think: false, maxTokens: o.max || 1, temperature: 0 }), async () => { unload(); await new Promise((r) => setTimeout(r, 1500)); if (signal.aborted) throw new Error('stopped'); });
+} });
 // How fast a model writes with and without its helper. The run without comes twice, before and after, because a Mac gets slower as it warms up.
 export async function withHelper(go, next) {
   const got = { on: [], off: [] };

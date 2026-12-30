@@ -5,7 +5,7 @@ import { chat, stats, unload } from '../model.js';
 import { freeGB } from '../memory.js';
 import { keep, speed, withHelper } from '../bench.js';
 import { measuredHelper } from '../helpers.js';
-import { stopSetup } from './setup.js';
+import { stopSetup } from '../setup.js';
 import { runIn } from '../sandbox.js';
 import { chats, testing, trial } from './chat.js';
 import { trySeeing } from './eyes.js';

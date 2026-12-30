@@ -44,3 +44,6 @@ test('a bigger memory limit gives a longer conversation', () => {
   // A 7.7 GB model with a 14 GB limit gets twice the old fixed 12,000.
   assert.equal(createPlanner({ weightsGB: 7.7, capGB: 14, maxTokens: 24000, overheadGB: 1.4, usedGB: () => 9, freeGB: () => 9 }).budget(), 24000);
 });
+test('what llama.cpp says a conversation takes leaves more room than the careful guess', () => {
+  const p = (more) => planner({ weightsGB: 15.5, capGB: 17.5, maxTokens: 24000, ...more }).budget(); assert.equal(p(), 4000); assert.ok(p({ perToken: 0.00003, overheadGB: 0.9 }) > 12000);
+});

@@ -6,7 +6,9 @@ import { REPRO, canTry, parseRepro, prepare, isolate, readRun, stillThere, FAIR 
 import { definitions, clip } from './tools.js';
 import { runSandboxed } from './sandbox.js';
 import { locate, describe, TEST } from './locate.js';
-import { settings } from './config.js';
+import { modelPath, settings } from './config.js';
+import { chat } from './model.js';
+import { known as tried, setUp } from './setup.js';
 import { choices, rank, show } from './pieces.js';
 import { surroundings } from './context.js';
 import { UNCHANGED, pieceAt, parseRewrite, apply, syntaxCheck, changeText, failures, madeUp } from './rewrite.js';
@@ -164,6 +166,7 @@ export function parseChoice(text, count) {
 }
 
 export async function solve({ dir, issue, files, project = '', known = '', testCommand, signal, log, gate, paused, warn, changed, reset, save, restore, combine, diff, proves, testsFor, before, commandFor, check: how = 'test', anyway = false, stage = () => {} }) {
+  if (!tried(modelPath()) && !process.env.PATCHLING_NO_SETUP) { await gate(); log('note', 'This model is new here, so it is tried out first. That happens once.'); const s = await setUp(modelPath(), { signal, ask: chat, read: (m) => m.tool_calls || [] }).catch((e) => { if (signal.aborted) throw e; return null; }); if (s && !s.ok) log('note', `It was tried out, and ${s.problem}. A fix may not work with this model.`); }
   const { ask, work, taken } = createWorker({ dir, signal, log, gate, paused, warn }), repo = `${dir}/repo`;
   const report = `Issue #${issue.number}: ${issue.title}\n\n<issue>\n${clip(issue.body || '(no description)', 5000)}\n</issue>${issue.comments ? `\n\n<maintainer_comments>\n${clip(issue.comments, 2000)}\n</maintainer_comments>` : ''}`;
   const hints = known ? `\n\nSimilar problems solved before, possibly elsewhere. Unverified hints:\n<solved>\n${known}\n</solved>` : '';

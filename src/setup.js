@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, readJSON, writeJSON } from '../config.js';
-import { isRemote } from '../remote.js';
-import { labelled } from '../labels.js';
+import { HOME, readJSON, writeJSON } from './config.js';
+import { isRemote } from './remote.js';
+import { labelled } from './labels.js';
 
 // Every model has its own ways: how it marks its thoughts, how it calls a tool, whether it can fill in a list. So a model is
 // tried out once, with two small jobs, before its first chat or right after its download. What comes out is kept, and chats

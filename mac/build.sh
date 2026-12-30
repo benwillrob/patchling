@@ -13,7 +13,7 @@ trap 'rm -rf "$B"' EXIT
 A="$B/Patchling.app/Contents"
 mkdir -p "$A/MacOS" "$A/Resources/app"
 [ -n "$SEAL" ] && EXE="$A/MacOS/Patchling" || EXE="$B/Patchling"
-swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Store.swift mac/Views.swift mac/ModelsView.swift mac/Shop.swift mac/HistoryView.swift mac/CloseAppsView.swift mac/HuggingFace.swift mac/Claude.swift mac/Stages.swift mac/Code.swift mac/PatchlingApp.swift -o "$EXE"
+swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Store.swift mac/Views.swift mac/ModelsView.swift mac/Shop.swift mac/Helpers.swift mac/HistoryView.swift mac/CloseAppsView.swift mac/HuggingFace.swift mac/Claude.swift mac/Stages.swift mac/Code.swift mac/PatchlingApp.swift -o "$EXE"
 swiftc mac/icon.swift -o "$B/icon" && "$B/icon" "$B/icon.iconset" && iconutil -c icns "$B/icon.iconset" -o "$A/Resources/AppIcon.icns"
 cp -R src package.json "$A/Resources/app/"
 cat > "$A/Info.plist" <<'P'
