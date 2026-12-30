@@ -122,9 +122,46 @@ struct ChatView: View {
     @State private var now: ChatState?
     @State private var shown = 150
     @AppStorage("gitPanel") private var gitPanel = false
+    @State private var narrow = false
     private var chat: Chat? { now?.chat ?? store.chats.first { $0.id == id } }
 
+    // The panel is a plain column and not an inspector. That one is a split view inside a split view, and the two could keep
+    // changing each other's size until macOS ended the app. In a narrow window it takes the place of the chat.
     var body: some View {
+        HStack(spacing: 0) {
+            if !(gitPanel && narrow) { talk }
+            if gitPanel, let f = chat?.folder {
+                if !narrow { Divider() }
+                GitPanel(store: store, folder: f, chat: id, busy: store.chats.contains { $0.folder == f && $0.status != "idle" }).frame(width: narrow ? nil : 320)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 680 } action: { narrow = $0 }
+        .navigationTitle(chat?.name ?? "").navigationSubtitle(chat?.folderName ?? "")
+        .toolbar {
+            ToolbarSpacer(.fixed)
+            ToolbarItem {
+                Button("Undo Changes", systemImage: "arrow.uturn.backward") { Task { await store.send("undo", ["id": id]) } }
+                    .help("Put back the files it changed for your last question").disabled(chat?.canUndo != true)
+            }
+            ToolbarItem {
+                Button("Git", systemImage: "arrow.triangle.branch") { gitPanel.toggle() }.help(gitPanel ? "Hide the Git panel" : "Commits, branches and GitHub").accessibilityAddTraits(gitPanel ? .isSelected : [])
+            }
+        }
+        .task {
+            var after = 0
+            while !Task.isCancelled {
+                do {
+                    let r: ChatState = try await store.call("watch", query: ["id": id, "after": String(after)])
+                    var all = items
+                    if r.count < all.count { all.removeLast(all.count - r.count) }
+                    for i in r.items { if i.i < all.count { all[i.i] = i } else { all.append(i) } }
+                    after = r.v; items = all; now = r
+                } catch is CancellationError { return } catch { try? await Task.sleep(for: .seconds(1)) }
+            }
+        }
+    }
+    private var talk: some View {
         Group {
             if now == nil { ProgressView() }
             else if items.isEmpty { start }
@@ -150,32 +187,6 @@ struct ChatView: View {
                 if let q = now?.pending { QuestionView(store: store, chat: id, question: q) }
                 Composer(store: store, id: id, chat: chat, used: now?.used ?? 0, limit: now?.limit ?? 0, question: now?.pending?.kind == "question", said: items.filter { $0.kind == "user" }.map(\.text))
             }.padding(.horizontal, 28).padding(.vertical, 14).frame(maxWidth: 940)
-        }
-        .inspector(isPresented: $gitPanel) {
-            if let f = chat?.folder { GitPanel(store: store, folder: f, chat: id, busy: store.chats.contains { $0.folder == f && $0.status != "idle" }).inspectorColumnWidth(min: 280, ideal: 330, max: 460) }
-        }
-        .navigationTitle(chat?.name ?? "").navigationSubtitle(chat?.folderName ?? "")
-        .toolbar {
-            ToolbarSpacer(.fixed)
-            ToolbarItem {
-                Button("Undo Changes", systemImage: "arrow.uturn.backward") { Task { await store.send("undo", ["id": id]) } }
-                    .help("Put back the files it changed for your last question").disabled(chat?.canUndo != true)
-            }
-            ToolbarItem {
-                Button("Git", systemImage: "arrow.triangle.branch") { gitPanel.toggle() }.help(gitPanel ? "Hide the Git panel" : "Commits, branches and GitHub").accessibilityAddTraits(gitPanel ? .isSelected : [])
-            }
-        }
-        .task {
-            var after = 0
-            while !Task.isCancelled {
-                do {
-                    let r: ChatState = try await store.call("watch", query: ["id": id, "after": String(after)])
-                    var all = items
-                    if r.count < all.count { all.removeLast(all.count - r.count) }
-                    for i in r.items { if i.i < all.count { all[i.i] = i } else { all.append(i) } }
-                    after = r.v; items = all; now = r
-                } catch is CancellationError { return } catch { try? await Task.sleep(for: .seconds(1)) }
-            }
         }
     }
     // Asked again by the list of chats, which also hears about a model that is loading or waiting for its turn.
