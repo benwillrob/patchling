@@ -11,7 +11,7 @@ const entry = (name, source, format, file, bytes, problem) => ({ id: file, name,
 
 export function inspectFolder(dir, name, source) {
   const files = ls(dir), out = [];
-  for (const f of files.filter((f) => f.endsWith('.gguf') && !/mmproj/i.test(f))) {
+  for (const f of files.filter((f) => f.endsWith('.gguf') && !/mmproj|^dflash-/i.test(f))) {
     const shard = f.match(/^(.*)-(\d{5})-of-(\d{5})\.gguf$/);
     if (shard && shard[2] !== '00001') continue;
     const parts = shard ? Array.from({ length: +shard[3] }, (_, i) => `${shard[1]}-${String(i + 1).padStart(5, '0')}-of-${shard[3]}.gguf`) : [f];

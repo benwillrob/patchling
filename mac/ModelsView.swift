@@ -13,7 +13,8 @@ struct Overview: Decodable {
     }
     struct Quick: Decodable { var id: String, name: String, memoryGB: Double, minutes: Double }
     struct Quicker: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, memoryGB: Double, speed: Double, minutes: Double, times: Double?, page: String, blocked: String }
-    var quick: Quick?, quicker: [Quicker]
+    struct Helper: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, installed: Bool, page: String, blocked: String }
+    var quick: Quick?, quicker: [Quicker], helpers: [Helper]
     var chip: String, memoryGB: Int, models: [Model], recommended: Pick?
 }
 
@@ -43,6 +44,7 @@ struct ModelsView: View {
                 List {
                     Section { advice(o).padding(.vertical, 8) } header: { Text("\(o.chip), \(o.memoryGB) GB memory") }
                     benchmark(o)
+                    helpers(o)
                     faster(o)
                     group("Works on this Mac", ["good", "slow"], o)
                     group("Over your memory limit", ["big"], o)
@@ -107,9 +109,36 @@ struct ModelsView: View {
             }
         }
     }
+    @ViewBuilder func helpers(_ o: Overview) -> some View {
+        let d = store.state?.download
+        if !o.helpers.isEmpty {
+            Section {
+                ForEach(o.helpers) { h in
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(h.name).fontWeight(.medium)
+                            Text(h.note).font(.callout).foregroundStyle(.secondary)
+                            Text("\(h.sizeGB.formatted(.number.precision(.fractionLength(1)))) GB \(h.installed ? "of memory while a fix runs" : "download, and as much memory while a fix runs")").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                            if !h.blocked.isEmpty { Text(h.blocked).font(.callout).foregroundStyle(.orange) }
+                        }
+                        Spacer()
+                        if let u = URL(string: h.page) { Link("About", destination: u).accessibilityLabel("About \(h.name)") }
+                        if d?.id == h.id, let d {
+                            ProgressView(value: min(d.done, d.total), total: max(d.total, 1)).frame(width: 90).accessibilityLabel("Downloading \(h.name)")
+                            Button("Cancel") { Task { await store.send("cancel-model", [:]) } }
+                        } else if h.installed {
+                            Label("On", systemImage: "checkmark").foregroundStyle(.secondary)
+                            Button("Remove") { Task { await store.send("remove-helper", ["id": h.id]); await load() } }.accessibilityLabel("Remove \(h.name)")
+                        } else { Button("Download") { Task { await store.send("get-model", ["id": h.id, "token": HuggingFaceKey.read() ?? ""]) } }.disabled(!h.blocked.isEmpty || d?.id != nil).accessibilityLabel("Download \(h.name)") }
+                    }.padding(.vertical, 5)
+                }
+                if o.quicker.isEmpty, let e = d?.problem, !e.isEmpty { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
+            } header: { Text("Helper models") } footer: { Text("A helper guesses the next few words and your model checks them, so it writes faster with the same quality.") }
+        }
+    }
     @ViewBuilder func faster(_ o: Overview) -> some View {
         let d = store.state?.download
-        if o.quick != nil || !o.quicker.isEmpty || d?.id != nil {
+        if o.quick != nil || !o.quicker.isEmpty {
             Section {
                 if let q = o.quick, q.id != store.state?.model.id {
                     HStack {

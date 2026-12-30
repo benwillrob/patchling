@@ -11,6 +11,7 @@ import { afterAwake, awakeMs } from './awake.js';
 import { settings, modelPath, HOME } from './config.js';
 import { take, give, taken } from './turns.js';
 import { cannotLoad, whyNot } from './broken.js';
+import { helperFor } from './helpers.js';
 
 let stopReason = '', loaded = '', proc = null, port = 0, ready = null, idleTimer = null, busy = 0;
 export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
@@ -45,6 +46,7 @@ function templateOf(model) {
   try { const t = JSON.parse(fs.readFileSync(path.join(model, 'tokenizer_config.json'), 'utf8')).chat_template; return typeof t === 'string' ? t : ''; } catch { return ''; }
 }
 
+const alone = new Set(); // models whose helper did not load, so they run without it
 // Patchling Code works out itself how long a conversation fits, because a chat needs all the room there is.
 export const app = { name: 'Patchling', room: null, eyes: null };
 const roomFor = (model) => app.room?.(model) || 0;
@@ -76,8 +78,9 @@ main()`;
   const eyes = app.eyes?.(model); // what it needs to read pictures
   const template = gguf ? '' : switchable(templateOf(model));
   sameText = !!template && keepsThinking(template);
+  const helper = gguf && !alone.has(model) ? helperFor(model) : null;
   const p = gguf ? spawn('/usr/bin/nice', ['-n', '10', 'llama-server', '-m', model, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-webui', '--jinja',
-    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', ...(diskArgs(model) || ['-lm', 'none']), ...(eyes || ['--no-mmproj']), '-lv', '4'], { stdio: ['ignore', log, log] })
+    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', ...(diskArgs(model) || ['-lm', 'none']), ...(eyes || ['--no-mmproj']), '-lv', '4', ...(helper?.args || [])], { stdio: ['ignore', log, log] })
     : spawn('/usr/bin/nice', ['-n', '10', interpreter(), '-c', boot, '--model', model, '--host', '127.0.0.1', '--port', String(port),
     '--allowed-origins', 'http://127.0.0.1', '--prompt-cache-size', '6', '--prompt-cache-bytes', '900000000', '--prefill-step-size', '256', ...(template ? ['--chat-template', template] : [])],
   { stdio: ['ignore', log, log], env: { ...process.env, HF_HUB_OFFLINE: '1' } });
@@ -88,6 +91,8 @@ main()`;
   p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; give(); } });
   watch(p); watchUsage(p);
   for (let i = 0; i < 240; i++) {
+    // It ended by itself, not because someone stopped it: the helper may be to blame, so try once without.
+    if (proc !== p && helper && !proc && (p.exitCode !== null || (p.signalCode && p.signalCode !== 'SIGKILL'))) { alone.add(model); return start(model); }
     if (proc !== p) throw new Error('The model stopped while loading. See ' + path.join(HOME, 'model.log'));
     if (await fetch(`http://127.0.0.1:${port}${gguf ? '/health' : '/v1/models'}`).then((r) => r.ok, () => false)) {
       stats.state = 'ready'; stats.onGPU = 100;

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import https from 'node:https';
 import http from 'node:http';
 import { HOME } from './config.js';
+import { HELPERS } from './helpers.js';
 
 // Quick models people can add. Speed comes from how much of a model is read for each word:
 // "experts" models read only a slice, so they write faster than their size suggests.
@@ -61,7 +62,7 @@ function open(url, headers, signal, hops = 0) {
 }
 
 export function startDownload(id, token = '') {
-  const m = CATALOG.find((x) => x.id === id);
+  const m = [...CATALOG, ...HELPERS].find((x) => x.id === id);
   if (!m) throw new Error('Unknown model.');
   return fetchModel(m, token);
 }
