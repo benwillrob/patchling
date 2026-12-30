@@ -24,7 +24,8 @@ test('a page is used, and only errors that a change brings count against it', { 
   try {
     assert.deepEqual(a.tools.map((t) => t.function.name), ['browser']); await assert.rejects(a.does.browser({ do: 'click', number: 1 }), /No page is open/); await a.first(); assert.equal(await a.broke(), '');
     assert.match(await a.does.browser({ do: 'open', text: 'index.html' }), /LOADED/); assert.match(await a.does.browser({ do: 'click', number: 1 }), /Done/); await assert.rejects(a.does.browser({ do: 'open', text: 'https://example.com/x.html' }), /Only pages of this project/); await assert.rejects(a.does.browser({ do: 'open', text: '../../x.html' }));
-    fs.writeFileSync(path.join(p.repo, 'a.js'), 'nope();'); assert.match(await a.broke(), /nope is not defined/); if (process.platform === 'darwin') assert.deepEqual(hit, []); // the sandbox does this, so it needs a Mac
+    fs.writeFileSync(path.join(p.repo, 'a.js'), 'nope();'); assert.match(await a.broke(), /nope is not defined/);
+    fs.writeFileSync(path.join(p.repo, 'a.js'), 'while (true) {}'); const t0 = Date.now(); assert.match(await a.broke(), /no longer answers/); assert.ok(Date.now() - t0 < 40000); if (process.platform === 'darwin') assert.deepEqual(hit, []); // the sandbox does this, so it needs a Mac
   } finally { a.end(); other.close(); other.closeAllConnections(); }
 });
 test('the web is there for public projects only, and only for pages that were named', async () => {

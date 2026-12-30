@@ -16,7 +16,7 @@ import { runIn } from './sandbox.js';
 import { clip, safePath } from './tools.js';
 import { borrowed, eyes, gbOf, lookAt } from './code/eyes.js';
 import { canOpen } from './code/pages.js';
-import { closeBrowser, glance, isOpen, step } from './code/browser.js';
+import { closeBrowser, glance, isOpen, step, stuck } from './code/browser.js';
 import { online } from './code/policy.js';
 import { find, page } from './code/web.js';
 import { NAMES } from './code/needs.js';
@@ -89,7 +89,8 @@ export function createAids({ repo, tmp, files, issue, open = false, signal, log 
   let server = null, before = null;
   const at = async (f) => { server ||= await serve(repo); server.top = path.dirname(f); return `http://127.0.0.1:${server.address().port}/${f.split('/').map(encodeURIComponent).join('/')}`; };
   const opts = () => ({ repo, tmp, signal, web: false, only: server.address().port });
-  const said = async () => { const url = await at(start); return errors((await glance(url, opts())).said); };
+  // With `frozen`, a page that hangs counts as an error of its own.
+  const said = async (frozen) => { const url = await at(start); try { return errors((await glance(url, opts())).said); } catch (e) { if (!frozen || signal.aborted || !stuck(e)) throw e; return new Set(['error: The page no longer answers. It may be stuck in an endless loop.']); } };
   const does = {
     async browser(a) {
       const act = a.do || 'look', text = a.text === undefined || a.text === null ? '' : String(a.text); if (act !== 'open') { if (!isOpen(id)) throw new Error('No page is open. Open one first.'); return step(id, { act, number: a.number, text }, opts()); }
@@ -107,7 +108,7 @@ export function createAids({ repo, tmp, files, issue, open = false, signal, log 
     async first() { if (start) try { before = await said(); } catch (e) { if (signal.aborted) throw e; } },
     async broke() {
       if (!before) return ''; try {
-        let now = [...await said()].filter((x) => !before.has(x)); if (now.length) { const again = await said(); now = now.filter((x) => again.has(x)); } // some errors come and go
+        let now = [...await said(true)].filter((x) => !before.has(x)); if (now.length) { const again = await said(true); now = now.filter((x) => again.has(x)); } // some errors come and go
         log(now.length ? 'error' : 'note', now.length ? `${start} has new errors with this change:\n${now.join('\n')}` : `${start} still opens in the browser without new errors.`); return clip(now.join('\n'), 600);
       } catch (e) { if (signal.aborted) throw e; return ''; }
     },

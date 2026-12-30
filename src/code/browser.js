@@ -84,8 +84,10 @@ const FIND = (number, words) => `(() => {
   window.__patchlingOne = e; const label = e.labels && [...e.labels].some((l) => l.contains(top));
   return { x, y, off: !!e.disabled, menu: e.tagName === 'SELECT', field: e.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea') || e.isContentEditable, special: e.matches('input[type=range],input[type=date],input[type=time],input[type=color],input[type=month],input[type=datetime-local]'), under: top && !e.contains(top) && !top.contains(e) && !label ? (top.id ? '#' + top.id : top.tagName.toLowerCase()) : '' };
 })()`;
-const value = async (b, expression) => { const r = await b.send('Runtime.evaluate', { expression, returnByValue: true }); if (r.exceptionDetails) throw new Error('The page could not be read.'); return r.result.value; };
-async function settle(b, ms = 400) { await sleep(ms); for (let i = 0; i < 25 && (await value(b, 'document.readyState').catch(() => '')) !== 'complete'; i++) await sleep(200); }
+const value = async (b, expression, ms) => { const r = await b.send('Runtime.evaluate', { expression, returnByValue: true }, ms); if (r.exceptionDetails) throw new Error('The page could not be read.'); return r.result.value; };
+export const stuck = (e) => /does not answer/.test(e?.message);
+// A page that is stuck is given up on at once. Any other error only means that it is still changing to another page.
+async function settle(b, ms = 400) { await sleep(ms); for (let i = 0; i < 25 && (await value(b, 'document.readyState', 8000).catch((e) => { if (stuck(e)) throw e; return ''; })) !== 'complete'; i++) await sleep(200); }
 const HERE = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)/;
 async function show(b) {
   const p = await value(b, LIST), said = [...new Set(b.said.splice(0))];
