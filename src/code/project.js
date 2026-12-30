@@ -66,7 +66,7 @@ export async function about(repo) {
   const folders = new Map(); for (const f of files) { const d = path.dirname(f); folders.set(d, (folders.get(d) || 0) + 1); }
   const shown = files.length <= 60 ? files.join('\n') : [...files.filter((f) => !f.includes('/')).slice(0, 30), ...[...folders].filter(([d]) => d !== '.').sort((a, b) => b[1] - a[1]).slice(0, 30).map(([d, n]) => `${d}/ (${n} files)`)].join('\n');
   const branch = git ? (await run(repo, ['branch', '--show-current'])).stdout.trim() : '', changed = git ? (await run(repo, ['status', '--short', '--no-renames'])).stdout.trimEnd() : '', test = testCommand(repo);
-  return [`Project folder: ${path.basename(repo)}`, `Files (${files.length}):\n${shown || 'It is empty.'}`, git ? `Git branch: ${branch || 'none'}. ${changed ? `Not committed yet:\n${clip(changed, 600)}` : 'Everything is committed.'}` : 'It does not use git.',
+  return [`Project: ${path.basename(repo)}. You are inside its folder already, so write paths like the ones below, without the project's name in front.`, `Files (${files.length}):\n${shown || 'It is empty.'}`, git ? `Git branch: ${branch || 'none'}. ${changed ? `Not committed yet:\n${clip(changed, 600)}` : 'Everything is committed.'}` : 'It does not use git.',
     test && `Tests run with: ${test}`, ...instructions(repo).map((x) => `Instructions from ${x.from}, in ${path.basename(x.file)}:\n${clip(x.text, 3000)}`)].filter(Boolean).join('\n\n');
 }
 // Files the person points at with @name.

@@ -15,7 +15,7 @@ export function reachable(PATH, may = []) {
   const real = (d) => { try { return fs.realpathSync(d); } catch { return path.resolve(d); } }, home = real(os.homedir()), under = (d, top) => d === top || d.startsWith(top + path.sep);
   const ok = [...TOOLCHAINS.map((d) => path.join(home, d)), ...may]; return String(PATH || '').split(':').filter((d) => d && (!under(real(d), home) || ok.some((o) => under(real(d), o)))).join(':');
 }
-function profile(repo, tmp, network, { read = [], write = true, git = false, local = false, window = false, hide = [] } = {}) {
+function profile(repo, tmp, network, { read = [], write = true, git = false, local = false, window = false, browser = false, hide = [] } = {}) {
   const home = fs.realpathSync(os.homedir());
   const q = JSON.stringify;
   const toolchains = TOOLCHAINS.map((d) => `(subpath ${q(path.join(home, d))})`).join(' ');
@@ -35,7 +35,8 @@ ${write && git ? `(allow file-write* (regex #"^${re}/\\.git/(objects|refs|logs)(
 ${hide.map((h) => `(deny file-write* (regex #"^${re}/${h}$"))\n${above(h).map((d) => `(deny file-write-unlink (literal ${q(path.join(repo, d))}))`).join('\n')}`).join('\n')}
 (deny mach-lookup)
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.logger") (global-name "com.apple.system.notification_center")${network ? ' (global-name "com.apple.trustd.agent") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.dnssd.service")' : ''})
-${window ? `(allow mach-lookup ${WINDOW.map((s) => `(global-name "com.apple.${s}")`).join(' ')})` : ''}
+${browser ? `(allow mach-lookup (global-name-regex #"^com\\.google\\.Chrome\\.MachPortRendezvousServer\\."))\n(allow network* (subpath ${q(tmp)}))` : ''}
+${window || browser ? `(allow mach-lookup ${WINDOW.map((s) => `(global-name "com.apple.${s}")`).join(' ')})` : ''}
 (deny lsopen)
 (deny appleevent-send)
 (deny signal)
@@ -57,8 +58,9 @@ export async function runSandboxed(dir, command, options = {}) {
 export async function runIn(repo, tmp, command, { timeout = 120000, signal, ...options } = {}) {
   const { cmd, args, cwd, env } = wrap(repo, tmp, command, options); return exec(cmd, args, { cwd, env, timeout, signal });
 }
-// `local` lets it open a web address on this Mac, for a server being worked on. `hide` lists files it may not read.
-export function wrap(repo, tmp, command, { network = false, read, write, git, local, window, hide, extra = {} } = {}) {
+// `local` lets it open a web address on this Mac, for a server being worked on. `browser` lets Chrome open a page
+// without a window: it has parts that talk to each other. `hide` lists files it may not read.
+export function wrap(repo, tmp, command, { network = false, read, write, git, local, window, browser, hide, extra = {} } = {}) {
   fs.mkdirSync(path.join(tmp, 'home'), { recursive: true });
   repo = fs.realpathSync(repo); tmp = fs.realpathSync(tmp); // the sandbox only knows real paths
   const env = {
@@ -66,5 +68,5 @@ export function wrap(repo, tmp, command, { network = false, read, write, git, lo
     PYTHONDONTWRITEBYTECODE: '1', NO_COLOR: '1', RUSTUP_HOME: path.join(os.homedir(), '.rustup'),
     npm_config_cache: path.join(tmp, 'npm'), PIP_CACHE_DIR: path.join(tmp, 'pip'), ...extra,
   };
-  return { cmd: '/usr/bin/sandbox-exec', args: ['-p', profile(repo, tmp, network, { read, write, git, local, window, hide }), '/usr/bin/nice', '-n', '10', '/bin/bash', '-c', command], cwd: repo, env };
+  return { cmd: '/usr/bin/sandbox-exec', args: ['-p', profile(repo, tmp, network, { read, write, git, local, window, browser, hide }), '/usr/bin/nice', '-n', '10', '/bin/bash', '-c', command], cwd: repo, env };
 }

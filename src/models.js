@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HOME } from './config.js';
+import { isTable } from './ondisk.js';
 
 const GB = 1024 ** 3, H = os.homedir();
 const ls = (d) => { try { return fs.readdirSync(d).filter((f) => !f.startsWith('.')); } catch { return []; } };
@@ -15,7 +16,7 @@ export function inspectFolder(dir, name, source) {
     if (shard && shard[2] !== '00001') continue;
     const parts = shard ? Array.from({ length: +shard[3] }, (_, i) => `${shard[1]}-${String(i + 1).padStart(5, '0')}-of-${shard[3]}.gguf`) : [f];
     const missing = parts.some((p) => !size(path.join(dir, p)));
-    out.push(entry(f.replace(/(-00001-of-\d+)?\.gguf$/, ''), source, 'GGUF', path.join(dir, f), parts.reduce((n, p) => n + size(path.join(dir, p)), 0), missing && 'Download is incomplete'));
+    out.push(entry(f.replace(/(-00001-of-\d+)?\.gguf$/, ''), source, 'GGUF', path.join(dir, f), parts.reduce((n, p) => n + (isTable(path.join(dir, p)) ? 0 : size(path.join(dir, p))), 0), missing && 'Download is incomplete'));
   }
   if (out.length || !files.includes('config.json')) return out;
   let config = {}, index; try { config = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')); } catch {}

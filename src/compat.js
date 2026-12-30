@@ -6,6 +6,7 @@ import { settings, maxMemoryGB, politeGB } from './config.js';
 import { smallestGB, comfortableGB, contextFor, freeGB } from './memory.js';
 import { measured } from './measured.js';
 import { installed } from './models.js';
+import { tableOf } from './ondisk.js';
 import { CATALOG, quicker } from './suggest.js';
 import { result } from './bench.js';
 import { broken } from './broken.js';
@@ -62,7 +63,7 @@ export function readGGUF(file) {
     for (let i = 0; i < tensors; i++) { const n = str(); if (/^(v|mm)\./.test(n)) { images = true; break; } if (/_exps\.weight$|\.ffn_down\.\d+\.weight$/.test(n)) experts = true; if (n === 'per_layer_token_embd.weight') layers = true; const d = u32(); pos += d * 8 + 12; }
     const arch = meta['general.architecture'], g = (k) => meta[`${arch}.${k}`];
     // Some models are handed out with their largest parts in files of another kind, for one special program.
-    const partial = !images && ((g('expert_count') > 1 && !experts) || (g('embedding_length_per_layer_input') > 0 && !layers));
+    const partial = !images && ((g('expert_count') > 1 && !experts) || (g('embedding_length_per_layer_input') > 0 && !layers && !tableOf(file)));
     return { arch, images, partial, context: g('context_length'), experts: g('expert_count'), used: g('expert_used_count'), tools: /tools/.test(meta['tokenizer.chat_template'] || '') };
   } finally { fs.closeSync(fd); }
 }

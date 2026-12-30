@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { contextFor, weightsGB } from './memory.js';
+import { diskArgs } from './ondisk.js';
 import { createSampler, placement } from './usage.js';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -76,11 +77,12 @@ main()`;
   const template = gguf ? '' : switchable(templateOf(model));
   sameText = !!template && keepsThinking(template);
   const p = gguf ? spawn('/usr/bin/nice', ['-n', '10', 'llama-server', '-m', model, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-webui', '--jinja',
-    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', '-lm', 'none', ...(eyes || ['--no-mmproj']), '-lv', '4'], { stdio: ['ignore', log, log] })
+    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', ...(diskArgs(model) || ['-lm', 'none']), ...(eyes || ['--no-mmproj']), '-lv', '4'], { stdio: ['ignore', log, log] })
     : spawn('/usr/bin/nice', ['-n', '10', interpreter(), '-c', boot, '--model', model, '--host', '127.0.0.1', '--port', String(port),
     '--allowed-origins', 'http://127.0.0.1', '--prompt-cache-size', '6', '--prompt-cache-bytes', '900000000', '--prefill-step-size', '256', ...(template ? ['--chat-template', template] : [])],
   { stdio: ['ignore', log, log], env: { ...process.env, HF_HUB_OFFLINE: '1' } });
   fs.closeSync(log);
+  p.mappedGB = gguf && diskArgs(model) ? weightsGB(model) : 0; // macOS leaves a mapped file out of what a program uses
   proc = p;
   p.on('error', () => {});
   p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; give(); } });
@@ -112,7 +114,7 @@ async function watch(p) {
     const { stdout } = await exec('/usr/bin/footprint', [String(p.pid)], { timeout: 10000 });
     const m = stdout.match(/phys_footprint:\s*([\d.]+)\s*(KB|MB|GB)/);
     if (m && proc === p) {
-      stats.memoryGB = +m[1] * { KB: 1e-6, MB: 1 / 1024, GB: 1 }[m[2]];
+      stats.memoryGB = +m[1] * { KB: 1e-6, MB: 1 / 1024, GB: 1 }[m[2]] + p.mappedGB;
       stats.peakGB = Math.max(stats.peakGB, stats.memoryGB); stepPeak = Math.max(stepPeak, stats.memoryGB);
       if (stats.memoryGB > capGB) { stats.capHits++; stopReason = `went over the ${capGB} GB memory limit`; unload(); return; }
     }
@@ -138,7 +140,8 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
     if (signal?.aborted) throw new Error('stopped');
     stats.state = 'working';
     const t = awakeMs(); stepPeak = 0;
-    const r = await post({ messages: sameText ? asSeen(messages) : messages, tools, ...(choice && { tool_choice: choice }), max_tokens: maxTokens, temperature, seed, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, reasoning_effort: think ? 'medium' : 'low', ...(sameText && { preserve_thinking: true }) } }, signal, onDelta);
+    const send = () => post({ messages: sameText ? asSeen(messages) : messages, tools, ...(choice && { tool_choice: choice }), max_tokens: maxTokens, temperature, seed, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, ...effort(model, think), ...(sameText && { preserve_thinking: true }) } }, signal, onDelta);
+    const r = await send().catch((e) => { if (picky.has(model) || signal?.aborted || !/reasoning.?effort/i.test(e.message)) throw e; picky.add(model); return send(); });
     stats.tokensPerSecond = Math.round((r.usage.completion_tokens / Math.max(0.5, (awakeMs() - t) / 1000)) * 10) / 10;
     return { message: r.choices[0].message, finish: r.choices[0].finish_reason, usage: r.usage, seconds: (awakeMs() - t) / 1000, peakGB: Math.max(stepPeak, stats.memoryGB) };
   } catch (e) {
@@ -158,6 +161,8 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
   }
 }
 
+// Models name their levels of thinking differently, and some refuse a name they do not know. Those get the names they share.
+const picky = new Set(), effort = (model, think) => (picky.has(model) ? (think ? { reasoning_effort: 'low' } : {}) : { reasoning_effort: think ? 'medium' : 'low' });
 const logNow = () => { try { return fs.readFileSync(path.join(HOME, 'model.log'), 'utf8'); } catch { return ''; } };
 function lastError() {
   try { return logNow().trim().split('\n').reverse().find((l) => /error|exception|insufficient|abort|allocate/i.test(l))?.slice(0, 200) || 'no reason given'; } catch { return ''; }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isTable, partsOf } from './ondisk.js';
 import { execFileSync } from 'node:child_process';
 
 const GB = 1024 ** 3;
@@ -34,7 +35,7 @@ export function createPlanner({ weightsGB, capGB, maxTokens, overheadGB = OVERHE
 
 export function weightsGB(model) {
   try {
-    if (fs.statSync(model).isFile()) return fs.statSync(model).size / GB;
+    if (fs.statSync(model).isFile()) return partsOf(model).reduce((n, f) => n + (isTable(f) ? 0 : fs.statSync(f).size), 0) / GB;
     return fs.readdirSync(model).filter((f) => f.endsWith('.safetensors')).reduce((n, f) => n + fs.statSync(path.join(model, f)).size, 0) / GB;
   } catch { return 5; }
 }

@@ -4,3 +4,4 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 process.env.PATCHLING_HOME = fs.mkdtempSync(path.join(process.env.PATCHLING_HOME || os.tmpdir(), 'home-'));
+process.env.PATCHLING_CHROME ??= ''; // tests do not open a browser, except the one that is about it

@@ -16,8 +16,11 @@ fs.writeFileSync(path.join(bin, 'llama-server'), `#!/usr/bin/env node
 const http = require('http'), fs = require('fs'), port = process.argv[process.argv.indexOf('--port') + 1]; fs.appendFileSync(__dirname + '/started.log', process.argv.slice(2).join(' ') + '\\n');
 http.createServer((q, r) => { let s = ''; q.on('data', (d) => s += d).on('end', async () => {
   if (q.url !== '/v1/chat/completions') return r.end('{}');
-  const plan = JSON.parse(fs.readFileSync(__dirname + '/plan.json', 'utf8')), a = plan.shift() || { say: 'Nothing left to say.' }; fs.writeFileSync(__dirname + '/plan.json', JSON.stringify(plan));
-  fs.appendFileSync(__dirname + '/asked.log', s + '\\n');
+  const plan = JSON.parse(fs.readFileSync(__dirname + '/plan.json', 'utf8'));
+  const level = (JSON.parse(s).chat_template_kwargs || {}).reasoning_effort; if (fs.existsSync(__dirname + '/picky') && level && level !== 'low') { r.statusCode = 500; return r.end('{"error":{"message":"Unexpected reasoning effort ' + level + '"}}'); }
+  // Most tests are not about trying changed code. When reminded of it, the model repeats itself there, and that is not written down.
+  const again = /have not tried it since/.test(JSON.parse(s).messages.at(-1).content) && !(plan[0] || {}).tried, a = again ? { say: global.last } : plan.shift() || { say: 'Nothing left to say.' }; global.last = a.say;
+  if (!again) { fs.writeFileSync(__dirname + '/plan.json', JSON.stringify(plan)); fs.appendFileSync(__dirname + '/asked.log', s + '\\n'); }
   if (!JSON.parse(s).stream) { if (a.wait) await new Promise((k) => setTimeout(k, a.wait)); return r.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: a.say || '' }, finish_reason: 'stop' }], usage: { prompt_tokens: 500, completion_tokens: 20 } })); }
   r.writeHead(200, { 'content-type': 'text/event-stream' });
   const out = (delta, finish = null) => r.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] }) + '\\n\\n');
