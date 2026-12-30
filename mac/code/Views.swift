@@ -244,6 +244,11 @@ struct ItemView: View, Equatable {
         switch item.kind {
         case "user":
             VStack(alignment: .trailing, spacing: 4) {
+                if let p = item.pictures, !p.isEmpty {
+                    HStack(spacing: 8) { ForEach(Array(p.enumerated()), id: \.offset) { _, f in if let i = NSImage(contentsOfFile: f) {
+                        Button { NSWorkspace.shared.open(URL(fileURLWithPath: f)) } label: { Image(nsImage: i).resizable().scaledToFit().frame(maxWidth: 260, maxHeight: 180).clipShape(.rect(cornerRadius: 12)) }.buttonStyle(.plain).help("Open the picture").accessibilityLabel("Attached picture")
+                    } } }
+                }
                 Text(item.text).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 10).background(.fill.tertiary, in: .rect(cornerRadius: 18))
                 if item.waiting == true { Text("It reads this at the next step").font(.callout).foregroundStyle(.secondary) }
             }.frame(maxWidth: 620, alignment: .trailing).frame(maxWidth: .infinity, alignment: .trailing).accessibilityLabel("You: \(item.text)")
@@ -329,6 +334,8 @@ struct Composer: View {
     private var busy: Bool { chat?.status == "working" || chat?.status == "asking" }
     private var mode: Mode { Mode(rawValue: chat?.mode ?? "") ?? .ask }
     private var text: String { store.drafts[id] ?? "" }
+    private var pictures: [Data] { store.pictures[id] ?? [] }
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pictures.isEmpty }
     // The word being typed, when it points at a file.
     private var pointing: String? { text.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init)?.split(separator: "\n", omittingEmptySubsequences: false).last.flatMap { $0.hasPrefix("@") ? String($0.dropFirst()) : nil } }
     private var choices: [(String, String)] {
@@ -345,6 +352,18 @@ struct Composer: View {
                     }
                 }.font(.callout)
                 Divider()
+            }
+            if !pictures.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(Array(pictures.enumerated()), id: \.offset) { n, d in
+                        if let i = NSImage(data: d) {
+                            Image(nsImage: i).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(.rect(cornerRadius: 10)).accessibilityLabel("Picture \(n + 1)")
+                                .overlay(alignment: .topTrailing) {
+                                    Button { store.pictures[id]?.remove(at: n) } label: { Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.65)) }.buttonStyle(.plain).padding(3).help("Remove").accessibilityLabel("Remove picture \(n + 1)")
+                                }
+                        }
+                    }
+                }
             }
             TextField(question ? "Write your answer" : busy ? "Add something, or say what to do instead" : "Say what you want. Type @ for a file, / for a command", text: draft, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(1...10).focused($focused).onSubmit(send)
@@ -372,12 +391,13 @@ struct Composer: View {
                         .help("\(used.formatted()) of \(limit.formatted()) tokens. When it is full, the chat is shortened to its main points")
                 }
                 if busy { Button("Stop", systemImage: "stop.fill") { Task { await store.send("stop", ["id": id]) } }.buttonStyle(.glass).keyboardShortcut(.cancelAction).help("Stop (Esc)") }
-                if !busy || !text.isEmpty { Button(busy ? "Add" : "Send", systemImage: "arrow.up", action: send).buttonStyle(.glassProminent).disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                if !busy || !empty { Button(busy ? "Add" : "Send", systemImage: "arrow.up", action: send).buttonStyle(.glassProminent).disabled(empty) }
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
         .onAppear { focused = true }
+        .onChange(of: focused, initial: true) { store.composing = focused }
         .task(id: text.hasPrefix("/")) { if text.hasPrefix("/") { commands = (try? await store.call("commands", query: ["id": id])) ?? commands } }
         .task(id: pointing) {
             guard let p = pointing else { files = []; return }
@@ -397,9 +417,9 @@ struct Composer: View {
         focused = true
     }
     func send() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines); guard !t.isEmpty else { return }
-        store.drafts[id] = ""; back = 0
-        Task { if await !store.say(t, in: id) { store.drafts[id] = t } }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines), p = pictures; guard !empty else { return }
+        store.drafts[id] = ""; store.pictures[id] = nil; back = 0
+        Task { if await !store.say(t, p, in: id) { store.drafts[id] = t; store.pictures[id] = p } }
     }
 }
 

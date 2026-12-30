@@ -241,7 +241,7 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **Models bigger than your memory.** Some new models, such as Qwen4, carry a huge lookup table as a file of its own. Patchling leaves that table on the SSD and loads only the rest: a 28.8 GB Qwen4 35B download takes about 17 GB of memory.
 
-**It can look at pictures** once you pick a vision model under Models. Your coding model asks a question about a picture in the project, or about the window of a program it started. The vision model takes its place in memory for a moment, answers in words, and your coding model carries on. So the two never need room at the same time. If your coding model can see by itself, pick that one and nothing is swapped. Small vision models read text and layout well, but get counts and exact places wrong, so their answers are treated as hints.
+**It can look at pictures** once you pick a vision model under Models. Paste a photo or a screenshot into the message box with Command-V, and it is looked at before the answer starts. Your coding model asks a question about a picture in the project, or about the window of a program it started. The vision model takes its place in memory for a moment, answers in words, and your coding model carries on. So the two never need room at the same time. If your coding model can see by itself, pick that one and nothing is swapped. Small vision models read text and layout well, but get counts and exact places wrong, so their answers are treated as hints.
 
 **You can test your models on your own Mac**, under Models. Each coding model gets 6 small projects: a bug to fix, a cause to find across files, failing tests, a feature, a new file and a rename. It works on them with the same tools as in a chat, and a hidden check decides whether each one is solved. Each vision model answers 12 questions about pictures with known answers. You see the score, what was missed, the time and the memory it took. Nothing is sent anywhere. It is a short test, so one point more or less says little.
 
@@ -259,7 +259,7 @@ patchling-code "why does the login test fail?"
 git diff | patchling-code -p "write a commit message"
 ```
 
-**Not included:** pasting pictures into the chat, anything that runs on Anthropic's servers (such as cloud sessions), the plugin marketplace, and MCP servers that need a sign-in. There is no virtual machine around it either: a Linux one could not run Swift or Xcode, and would take gigabytes of memory from the model.
+**Not included:** anything that runs on Anthropic's servers (such as cloud sessions), the plugin marketplace, and MCP servers that need a sign-in. There is no virtual machine around it either: a Linux one could not run Swift or Xcode, and would take gigabytes of memory from the model.
 
 Both apps can be open together. They share downloaded models and take turns, so only one model is in memory at a time.
 

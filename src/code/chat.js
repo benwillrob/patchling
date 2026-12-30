@@ -25,6 +25,7 @@ import { needs, onThisMac, programs, tell, lacking, installs, isInstall, plainIn
 import { trim, tail, pack, unpack, facts, results } from './shrink.js';
 import { listOf, MORE, more, BROWSER, COMPUTER, seeing } from './more.js';
 import { closeBrowser } from './browser.js';
+import { dropPictures, keepPictures, lookAttached, picturesOf } from './pictures.js';
 import { realName, SHELL, translate } from './names.js';
 import { canOpen } from './pages.js';
 import { borrowed, release, there } from './hands.js';
@@ -136,7 +137,7 @@ export function create(folder, mode = settings.mode) {
   const c = { id, folder: real, title: '', created: Date.now(), updated: Date.now(), mode: MODES.includes(mode) ? mode : 'auto', items: [], messages: [], steps: [], seen: [], used: 0, note: '', todos: [], live: fresh() };
   chats.set(id, c); saveSettings({ folders: [real, ...(settings.folders || []).filter((f) => f !== real)].slice(0, 30) }); save(c); bump(); return c;
 }
-export function remove(id) { const c = need(id); if (c.live.busy) throw new Error('Stop it first.'); stopTasks(id); closeBrowser(id); chats.delete(id); fs.rmSync(fileOf(id), { force: true }); fs.rmSync(tmpOf(c), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); bump(); }
+export function remove(id) { const c = need(id); if (c.live.busy) throw new Error('Stop it first.'); stopTasks(id); closeBrowser(id); chats.delete(id); dropPictures(picturesOf(c), chats.values()); fs.rmSync(fileOf(id), { force: true }); fs.rmSync(tmpOf(c), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); bump(); }
 export function forgetFolder(folder) { for (const c of [...chats.values()].filter((x) => x.folder === folder)) remove(c.id); saveSettings({ folders: (settings.folders || []).filter((f) => f !== folder) }); }
 export function setMode(id, mode) { const c = need(id); if (!MODES.includes(mode)) throw new Error('Unknown mode.'); if (c.mode === 'plan' && mode !== 'plan' && c.messages.length && !c.live.busy) say2(c, BUILD); c.mode = mode; save(c); bump(); }
 // Something the model has to know, told along with the next message.
@@ -145,21 +146,23 @@ export const tmpOf = (c) => path.join(HOME, 'tmp', c.id);
 
 // ---- Talking
 
-export function send(id, text) {
-  const c = need(id); text = String(text || '').trim(); if (!text) throw new Error('Write something first.');
+export function send(id, text, pasted) { need(id); return hear(id, text, keepPictures(pasted)); }
+function hear(id, text, pictures) {
+  const c = need(id), pics = pictures.length ? { pictures } : {}; text = String(text || '').trim() || (pictures.length ? 'Look at this.' : ''); if (!text) throw new Error('Write something first.');
   const open = c.live.pending, [, name, rest = ''] = text.match(/^\/([\w:.-]+)(?:\s+([^]*))?$/) || [], cmd = name && findCommand(c, name);
   if (name && !cmd) throw new Error(`There is no command /${name}. Type /help to see them.`);
+  if (pictures.length && (cmd?.run || cmd?.work || /^(#+\s+\S|!)/.test(text))) throw new Error('Pictures can only go with a message, not with a command.');
   if (cmd?.run) { if (c.live.busy && !cmd.any) throw new Error('Wait until it is done, or stop it first.'); return cmd.run(c, rest.trim()); }
   // An answer to a question that is still open. For a yes or no it means: no, do this instead.
-  if (open && !cmd) { put(c, { kind: 'user', text }); open.answer({ allow: ['question', 'plan'].includes(open.shown.kind) ? 'told' : 'no', note: text }); return; }
-  if (c.live.busy) { if (cmd) throw new Error('Wait until it is done, or stop it first.'); put(c, { kind: 'user', text, waiting: true }); c.live.queue.push({ text, item: c.items.at(-1) }); return; }
+  if (open && !cmd) { const item = put(c, { kind: 'user', text, ...pics }); if (pictures.length) c.live.queue.push({ text: 'These pictures belong to what I just said.', item, pictures }); open.answer({ allow: ['question', 'plan'].includes(open.shown.kind) ? 'told' : 'no', note: text }); return; }
+  if (c.live.busy) { if (cmd) throw new Error('Wait until it is done, or stop it first.'); put(c, { kind: 'user', text, waiting: true, ...pics }); c.live.queue.push({ text, item: c.items.at(-1), pictures }); return; }
   if (/^#+\s+\S/.test(text) && !text.includes('\n')) return rememberThis(c, text.replace(/^#+\s+/, ''));
   if (/^!\s*\S/.test(text)) return shell(c, text.slice(1).trim());
   if (testing.on) throw new Error(TESTING);
   checkFolder(c.folder);
   const least = smallestGB(weightsGB(modelPath())); if (settings.memoryCapGB < least) throw new Error(`This model needs a memory limit of at least ${least} GB. Raise the limit, or pick a smaller model in Models.`);
   if (!c.title) c.title = (cmd?.title || text).split('\n')[0].replace(/^(.{40,70})\s.*$/, '$1').slice(0, 72);
-  put(c, { kind: 'user', text });
+  put(c, { kind: 'user', text, ...pics });
   begin(c, async () => { if (cmd?.work) return cmd.work(c, rest.trim()); await turn(c, cmd ? await cmd.prompt(c, rest.trim()) : text); });
 }
 const TESTING = 'Your models are being tested. Wait for that, or stop it on the Models page.';
@@ -169,7 +172,7 @@ export function begin(c, work) {
   mend(c); // also what an older version left broken
   c.live.busy = true; c.live.abort = new AbortController(); bump();
   c.live.done = work().catch((e) => { if (!c.live.abort.signal.aborted) put(c, { kind: 'error', text: e.message }); })
-    .finally(() => { mend(c); for (const i of c.items) if (['running', 'asking'].includes(i.state)) touch(i, { state: 'stopped' }); Object.assign(c.live, { busy: false, doing: '', pending: null, using: '' }); if (![...chats.values()].some((x) => x.live.using)) release(); save(c); bump(); const q = c.live.queue.splice(0); if (q.length && !c.live.abort.signal.aborted) { const t = q.map((x) => x.text).join('\n\n'); c.items = c.items.filter((x) => !q.some((y) => y.item === x)); c.items.forEach((x, i) => { if (x.i !== i) { x.i = i; x.v = version + 1; } }); send(c.id, t); } });
+    .finally(() => { mend(c); for (const i of c.items) if (['running', 'asking'].includes(i.state)) touch(i, { state: 'stopped' }); Object.assign(c.live, { busy: false, doing: '', pending: null, using: '' }); if (![...chats.values()].some((x) => x.live.using)) release(); save(c); bump(); const q = c.live.queue.splice(0); if (q.length && !c.live.abort.signal.aborted) { const t = q.map((x) => x.text).join('\n\n'); c.items = c.items.filter((x) => !q.some((y) => y.item === x)); c.items.forEach((x, i) => { if (x.i !== i) { x.i = i; x.v = version + 1; } }); hear(c.id, t, q.flatMap((x) => x.pictures || [])); } });
 }
 export function stop(id) { const c = need(id); c.live.loop = null; bump(); if (!c.live.busy) return; c.live.queue.length = 0; c.live.abort.abort(); c.live.pending?.answer({ allow: 'stop' }); }
 export function answer(id, asked, allow, text) { const p = need(id).live.pending; if (p?.shown.id === asked) p.answer({ allow, text: String(text || '') }); }
@@ -192,7 +195,8 @@ export function rewind(id, at, what = 'both') {
     for (const x of c.steps) if (x.turn >= at) x.turn = -1; // files that stay can still be undone
     c.items.length = at; if (!at) c.title = '';
   }
-  save(c); bump(); return { text: it.text, files };
+  if (what !== 'files') setTimeout(() => dropPictures(it.pictures || [], chats.values()), 600000).unref(); // they are put back in the box, so they stay for a while
+  save(c); bump(); return { text: it.text, files, pictures: it.pictures || [] };
 }
 export function fork(id, at) {
   const c = need(id); if (c.live.busy) throw new Error('Stop it first.'); const { live, cfg, ...rest } = c;
@@ -229,6 +233,19 @@ export async function hooks(c, event, data = {}, tool = '') {
   return h;
 }
 
+// The model that writes code cannot see, so what is on a picture is told along with the message. It can ask more with see.
+async function showing(c, text, pictures = []) {
+  const out = [], all = picturesOf(top(c));
+  for (const file of pictures) {
+    const name = `attached-${all.lastIndexOf(file) + 1}`, item = put(c, { kind: 'tool', name: 'see', text: `Look at ${name}`, state: 'running' }); doing(c, 'Looking at your picture');
+    try {
+      const said = await lookAttached(file, `The programmer got this picture with the message: "${clip(text, 500)}". Say what it shows, as far as it matters for that message, and copy the text that matters.`, c.live.abort.signal);
+      touch(item, { state: 'done', result: said }); out.push(`[The person attached a picture, ${name}. The vision model that looked at it says:\n${clip(said, 3000)}\nIt can be wrong about details. To ask more about it, use see with picture ${name}.]`);
+    } catch (e) { const stopped = c.live.abort.signal.aborted; touch(item, { state: stopped ? 'stopped' : 'failed', result: e.message }); out.push(`[The person attached a picture, ${name}, but it was not looked at${stopped ? '' : `: ${e.message}`}. Try see with picture ${name}, and do not guess what it shows.]`); if (stopped) break; }
+  }
+  return out.join('\n\n');
+}
+
 export async function turn(c, text) {
   const turnAt = c.items.findLastIndex((i) => i.kind === 'user'), files = await listFiles(c.folder), first = !c.messages.length; c.request = text; c.cfg = c.trial ? { deny: [], ask: [], allow: [], hooks: [], servers: [], wants: [] } : custom(c.folder);
   Object.assign(c.items[turnAt] || {}, { m: c.messages.length, e: c.epoch || 0 });
@@ -239,7 +256,8 @@ export async function turn(c, text) {
   if ((c.todos || []).every((t) => t.status === 'done')) c.todos = [];
   const extra = [first && (await hooks(c, 'SessionStart', { source: 'startup' })).context], said = await hooks(c, 'UserPromptSubmit', { prompt: text }); if (said.block) { put(c, { kind: 'note', text: `A hook stopped this message: ${said.block}` }); return; }
   if (first) c.messages.push({ role: 'system', content: rulesFor(c) }); else if (c.messages[0].role === 'system' && c.messages[0].content !== rulesFor(c)) { c.messages[0] = { role: 'system', content: rulesFor(c) }; c.counted = 0; c.used = size(c); } // what changed since, such as a new program
-  c.messages.push({ role: 'user', content: [first && `${await opening(c)}\n\n---`, ...extra, said.context, c.note, news(c.id), c.mode === 'plan' && PLANNING, text, pointed(mentioned(text, files))].filter(Boolean).join('\n\n') });
+  const shown = await showing(c, text, c.items[turnAt]?.pictures);
+  c.messages.push({ role: 'user', content: [first && `${await opening(c)}\n\n---`, ...extra, said.context, c.note, news(c.id), c.mode === 'plan' && PLANNING, text, shown, pointed(mentioned(text, files))].filter(Boolean).join('\n\n') });
   c.note = ''; let again = 0;
   for (;;) {
     const planning = c.mode === 'plan', out = await loop(c, turnAt, files); if (!out.done) return out;
@@ -265,7 +283,7 @@ async function loop(c, turnAt, files, most = settings.maxSteps) {
   for (let step = 0; ; step++) {
     if (signal.aborted) throw new Error('stopped');
     if (step >= most) { if (!c.parent) put(c, { kind: 'note', text: `It stopped after ${step} steps. Say “go on” to let it carry on.` }); c.messages.push({ role: 'assistant', content: '(Stopped here for now.)' }); return { text: '' }; }
-    if (!c.parent) for (const q of c.live.queue.splice(0)) { touch(q.item, { waiting: false }); c.messages.push({ role: 'user', content: q.text }); }
+    if (!c.parent) for (const q of c.live.queue.splice(0)) { touch(q.item, { waiting: false }); const shown = await showing(c, q.text, q.pictures); c.messages.push({ role: 'user', content: [q.text, shown].filter(Boolean).join('\n\n') }); }
     await gate(c); await shorten(c);
     let r; try { r = await say(c, signal, early > 1); crashes = 0; } catch (e) {
       if (signal.aborted || e.broken || ++crashes > 2) throw e;

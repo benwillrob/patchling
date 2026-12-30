@@ -7,7 +7,7 @@ struct Chat: Decodable, Identifiable, Equatable {
     var symbol: String { ["working": "hammer", "asking": "hand.raised"][status] ?? "bubble.left" }
 }
 struct Item: Decodable, Identifiable, Equatable {
-    var i: Int, v: Int, kind: String, text: String, name: String?, state: String?, result: String?, file: String?, added: Bool?, undone: Bool?, waiting: Bool?, internet: Bool?
+    var i: Int, v: Int, kind: String, text: String, name: String?, state: String?, result: String?, file: String?, added: Bool?, undone: Bool?, waiting: Bool?, internet: Bool?, pictures: [String]?
     var id: Int { i }
 }
 struct Question: Decodable, Equatable { var id: String, kind: String, title: String, always: String?, command: String?, options: [String]?, note: String? }
@@ -71,6 +71,8 @@ enum Selection: Hashable { case chat(String), models }
     var alert: String?
     var fatal: String?
     var drafts: [String: String] = [:]
+    var pictures: [String: [Data]] = [:] // pasted, and not sent yet
+    var composing = false
 
     @ObservationIgnored private var base: URL?
     @ObservationIgnored private var token = ""
@@ -90,6 +92,7 @@ enum Selection: Hashable { case chat(String), models }
     }
 
     func start() {
+        watchPaste()
         guard let node = ["/opt/homebrew/bin/node", "/usr/local/bin/node"].first(where: FileManager.default.isExecutableFile) else {
             fatal = "Node.js was not found. Install it with: brew install node"; return
         }
@@ -138,18 +141,43 @@ enum Selection: Hashable { case chat(String), models }
         if !NSApp.isActive, asking.contains(where: { !before.contains($0.id) }) { NSApp.requestUserAttention(.informationalRequest) }
     }
     // What a person typed. A command may lead to another chat, or put an earlier message back in the box.
-    func say(_ text: String, in chat: String) async -> Bool {
+    func say(_ text: String, _ pictures: [Data] = [], in chat: String) async -> Bool {
         struct Reply: Decodable { var id: String?; var draft: String? }
         do {
-            let r: Reply = try await call("send", body: ["id": chat, "text": text]); await refresh()
+            let r: Reply = try await call("send", body: ["id": chat, "text": text, "pictures": pictures.map { $0.base64EncodedString() }]); await refresh()
             if let d = r.draft { drafts[chat] = d }
             if let i = r.id { selection = .chat(i) }
             return true
         } catch { alert = error.localizedDescription; await refresh(); return false }
     }
     func goBack(_ chat: String, to item: Int, _ what: String) async {
-        struct Reply: Decodable { var text: String }
-        do { let r: Reply = try await call("rewind", body: ["id": chat, "at": item, "what": what]); if what != "files" { drafts[chat] = r.text }; await refresh() } catch { alert = error.localizedDescription }
+        struct Reply: Decodable { var text: String; var pictures: [String]? }
+        do { let r: Reply = try await call("rewind", body: ["id": chat, "at": item, "what": what]); if what != "files" { drafts[chat] = r.text; pictures[chat] = (r.pictures ?? []).compactMap { FileManager.default.contents(atPath: $0) } }; await refresh() } catch { alert = error.localizedDescription }
+    }
+    // A text field takes no pictures, so Command-V is caught before it gets there. Text is pasted as always.
+    func watchPaste() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            guard e.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, e.charactersIgnoringModifiers == "v" else { return e }
+            return MainActor.assumeIsolated { self.pastePictures() } ? nil : e
+        }
+    }
+    private func pastePictures() -> Bool {
+        guard composing, case .chat(let id) = selection else { return false }
+        let new = Self.picturesIn(.general); if new.isEmpty { return false }
+        if (pictures[id] ?? []).count + new.count > 5 { alert = "Send at most 5 pictures at once."; return true }
+        pictures[id, default: []] += new; return true
+    }
+    static func picturesIn(_ b: NSPasteboard) -> [Data] {
+        let files = (b.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        if !files.isEmpty { return files.compactMap { CGImageSourceCreateWithURL($0 as CFURL, nil).flatMap(small) } }
+        // Copied text can come with a picture of itself. A picture from a web page can come with its address.
+        if let s = b.string(forType: .string), !s.isEmpty, s.contains(where: \.isWhitespace) || !s.hasPrefix("http") { return [] }
+        return [.png, .tiff].lazy.compactMap { b.data(forType: $0) }.first.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.flatMap(small).map { [$0] } ?? []
+    }
+    // The size a vision model can use, the right way up.
+    private static func small(_ s: CGImageSource) -> Data? {
+        let o: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1200]
+        return CGImageSourceCreateThumbnailAtIndex(s, 0, o as CFDictionary).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
     func fork(_ chat: String, at item: Int? = nil) async {
         struct New: Decodable { var id: String }

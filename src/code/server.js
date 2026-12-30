@@ -48,7 +48,7 @@ const api = {
   'GET watch': (q) => C.watch(q.id, +q.after || 0),
   'GET files': async (q) => { const c = C.chats.get(q.id); if (!c) throw new Error('That chat no longer exists.'); const want = String(q.like || '').toLowerCase(); return (await listFiles(c.folder)).filter((f) => f.toLowerCase().includes(want)).sort((a, b) => path.basename(b).toLowerCase().startsWith(want) - path.basename(a).toLowerCase().startsWith(want) || a.length - b.length).slice(0, 8); },
   'POST chat': (_, b) => ({ id: C.create(b.folder, b.mode).id }),
-  'POST send': (_, b) => C.send(b.id, b.text),
+  'POST send': (_, b) => C.send(b.id, b.text, b.pictures),
   'POST answer': (_, b) => C.answer(b.id, b.asked, ['yes', 'always'].includes(b.allow) ? b.allow : 'no', b.text),
   'GET commands': (q) => commandList(C.need(q.id)),
   'GET text': (q) => ({ text: asText(C.need(q.id)) }),
@@ -111,7 +111,8 @@ const server = http.createServer(async (req, res) => {
   if (!same(req.headers['x-token'])) return send(401, '{"error":"Not signed in"}');
   try {
     let body = '';
-    for await (const c of req) { body += c; if (body.length > 1e6) throw new Error('That is too long.'); }
+    req.setEncoding('utf8'); const most = url.pathname === '/api/send' ? 4e7 : 1e6; // a message can have pictures
+    for await (const c of req) { body += c; if (body.length > most) throw new Error('That is too long.'); }
     const h = api[`${req.method} ${url.pathname.slice(5)}`];
     if (!h) return send(404, '{"error":"Not found"}');
     send(200, JSON.stringify((await h(Object.fromEntries(url.searchParams), body ? JSON.parse(body) : {})) ?? {}));

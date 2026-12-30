@@ -49,3 +49,16 @@ test('a look waits for an answer in another chat, and does not cut it off', asyn
   assert.equal(said, 'Red.'); assert.equal(a.items.at(-1).text, 'This is a long answer, written slowly, to the end.'); assert.ok(!a.items.some((i) => ['error', 'note'].includes(i.kind)));
   const stop = new AbortController(); plan({ say: 'Late.', wait: 3000 }); const late = lookAt('eA==', 'What?', stop.signal); setTimeout(() => stop.abort(), 600); await assert.rejects(late, /stopped|abort/); plan({ say: 'Fine.' }); await talk(a, 'still there?'); assert.equal(a.items.at(-1).text, 'Fine.');
 });
+test('a pasted picture is looked at with the message, can be asked about again, and goes away with its chats', async () => {
+  const p = project('paste', { 'b.txt': 'hi\n' }), png = PNG.toString('base64'), done = async (c) => { while (c.live.busy) await new Promise((r) => setTimeout(r, 20)); };
+  settings.eyes = ''; const c = C.create(p.dir); C.setMode(c.id, 'auto'); assert.throws(() => C.send(c.id, 'hi', [png]), /No vision model is picked/); assert.equal(c.items.length, 0);
+  settings.eyes = SEES; assert.throws(() => C.send(c.id, 'hi', [Buffer.from('nope').toString('base64')]), /could not be read/); assert.throws(() => C.send(c.id, '/help', [png]), /not with a command/); assert.throws(() => C.send(c.id, 'x', Array(6).fill(png)), /at most 5/);
+  plan({ say: 'A red square.' }, see('attached-1', 'How big?'), { say: 'Tiny.' }, see('attached-7'), { say: 'It is red.' }); C.send(c.id, 'what is this?', [png]); await done(c);
+  const a = asked(); assert.match(urlOf(a[0]), new RegExp(png.slice(0, 40))); assert.match(a[0].messages.at(-1).content[1].text, /"what is this\?"/);
+  assert.match(a[1].messages.at(-1).content, /what is this\?\n\n\[The person attached a picture, attached-1\. The vision model that looked at it says:\nA red square\./); assert.ok(urlOf(a[2])); assert.match(a[3].messages.at(-1).content, /Tiny/); assert.match(told(), /There is no picture "attached-7"[^]*Pictures the person attached: attached-1/);
+  const [file] = c.items[0].pictures; assert.ok(fs.existsSync(file)); assert.equal(c.items.at(-1).text, 'It is red.');
+  // Only a picture, and one that is added while it works.
+  plan({ say: 'Red.' }, { calls: [['run', { command: 'sleep 1' }]] }, { say: 'Red again.' }, { say: 'Both are red.' }); C.send(c.id, '', [png]); while (c.live.doing !== 'Running sleep 1' && !c.items.some((i) => i.name === 'run' && i.state === 'running')) await new Promise((r) => setTimeout(r, 10)); C.send(c.id, 'and this one', [png]); await done(c);
+  assert.ok(c.items.some((i) => i.text === 'Look at this.')); assert.match(told(), /^and this one\n\n\[The person attached a picture, attached-3\.[^]*Red again\./); assert.equal(c.items.at(-1).text, 'Both are red.');
+  const d = C.fork(c.id); C.remove(c.id); assert.ok(fs.existsSync(file)); const back = C.rewind(d.id, 0); assert.deepEqual(back.pictures, [file]); plan({ say: 'Red.' }, { say: 'Ok.' }); C.send(d.id, 'again', [png]); await done(d); C.remove(d.id); assert.ok(!fs.existsSync(file));
+});

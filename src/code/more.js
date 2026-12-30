@@ -9,6 +9,7 @@ import { checkUrl, find, page } from './web.js';
 import { outputOf, pidsOf, startTask, stopTask, windows } from './tasks.js';
 import { hands, may, maySee, never, picture, release, serious, there } from './hands.js';
 import { eyes, lookAt, PICTURE } from './eyes.js';
+import { attached, lookAttached, picturesOf } from './pictures.js';
 import { hidden } from './custom.js';
 import { canOpen, isPage, openPage, pageOf } from './pages.js';
 import { closeBrowser, isOpen, shot, step } from './browser.js';
@@ -120,12 +121,13 @@ export const more = {
     const what = String(a.picture || '').trim().replace(/^\.\//, ''), question = clip(String(a.question || '').trim() || 'What does this show?', 600), open = windows(c.id), t = open.find((x) => x.id === what) || (/^(the )?window$/i.test(what) && open.at(-1));
     const item = put(c, { kind: 'tool', name: 'see', text: label('see', { picture: t ? `the window of ${t.command}` : what, question }), state: 'running' }), bad = (text) => { touch(item, { state: 'failed', result: text }); return { text: `Error: ${text}` }; };
     let png; doing(c, 'Looking at the picture');
+    const pasted = !t && attached(c, what); if (pasted) { const said = await lookAttached(pasted, question, signal); touch(item, { state: 'done', result: `${question}\n\n${said}` }); return { text: clip(said, room(c, 4000)) }; }
     if (!t && isPage(what)) return lookPage(c, what, question, item, files, signal);
     if (!t && isOpen(c.id) && /^(?:the )?(?:browser|page|web ?page)$/i.test(what)) png = await shot(c.id);
     else if (!t && PICTURE.test(what)) png = await fileOf(c, what, files, signal);
     else {
       const app = !t && settings.computer && there() && what && await hands({ do: 'find', app: what }).catch(() => null); const no = app && never(app); if (no) return bad(no);
-      if (!t && !app) return bad(`There is no picture "${what}". ${open.length ? `Windows open now: ${open.map((x) => `${x.id} (${x.command})`).join(', ')}. ` : 'No program with a window is open. Start one with run and window set to true. '}${files.some((f) => PICTURE.test(f)) ? `Pictures in the project: ${files.filter((f) => PICTURE.test(f)).slice(0, 12).join(', ')}.` : ''}`);
+      if (!t && !app) return bad(`There is no picture "${what}". ${picturesOf(c).length ? `Pictures the person attached: ${picturesOf(c).map((_, i) => `attached-${i + 1}`).slice(-8).join(', ')}. ` : ''}${open.length ? `Windows open now: ${open.map((x) => `${x.id} (${x.command})`).join(', ')}. ` : 'No program with a window is open. Start one with run and window set to true. '}${files.some((f) => PICTURE.test(f)) ? `Pictures in the project: ${files.filter((f) => PICTURE.test(f)).slice(0, 12).join(', ')}.` : ''}`);
       if (!there()) return bad('Windows can only be looked at from the Patchling Code app.');
       const stop = (app && await letUse(c, app, a, item)) || await allowed(c, item, maySee, 'Screen & System Audio Recording'); if (stop) return stop;
       touch(item, { state: 'running' }); png = (await hands(app ? { do: 'see', id: app.id } : { do: 'see', pids: await pidsOf(t) })).png;
