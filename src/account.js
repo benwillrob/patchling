@@ -16,14 +16,16 @@ export async function account() {
 export const loginStatus = () => login;
 export function cancelLogin() { const p = proc; proc = null; login = { state: 'idle' }; p?.kill(); }
 
-export function startLogin() {
+// `host` is another address for companies with a GitHub of their own.
+export function startLogin(host = 'github.com') {
+  if (!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(host)) throw new Error('That is not the address of a GitHub server.');
   cancelLogin();
   return new Promise((resolve) => {
     const mine = (login = { state: 'starting' }); let out = '';
-    const p = (proc = spawn(GH, ['auth', 'login', '-h', 'github.com', '-p', 'https', '-w', '--skip-ssh-key', '-s', 'workflow'], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] }));
+    const p = (proc = spawn(GH, ['auth', 'login', '-h', host, '-p', 'https', '-w', '--skip-ssh-key', '-s', 'workflow'], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] }));
     const read = (d) => {
       out += d; const m = out.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/);
-      if (m && mine.state === 'starting') { Object.assign(mine, { state: 'waiting', code: m[0], url: 'https://github.com/login/device' }); resolve(mine); }
+      if (m && mine.state === 'starting') { Object.assign(mine, { state: 'waiting', code: m[0], url: `https://${host}/login/device` }); resolve(mine); }
     };
     p.stdout.on('data', read); p.stderr.on('data', read);
     const end = (code) => {

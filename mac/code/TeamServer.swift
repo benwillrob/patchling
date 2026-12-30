@@ -70,7 +70,7 @@ struct InternetSection: View {
             Section {
                 Toggle(isOn: Binding(get: { i.blocked }, set: { v in Task { await store.send("block-internet", ["on": v]) } })) {
                     Text("Block internet access").fontWeight(.medium)
-                    Text(!i.problem.isEmpty ? i.problem : i.locked ? "Your company set this, so it cannot be changed here." : "No web pages, installs, downloads, MCP servers or other apps, also when it works alone. The team server still works.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(!i.problem.isEmpty ? i.problem : i.locked ? "Your company set this, so it cannot be changed here." : "No web pages, installs, downloads, GitHub, MCP servers or other apps, also when it works alone. The team server still works.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.toggleStyle(.switch).disabled(i.locked).padding(.vertical, 5)
             } header: { Text("Privacy") }
         }

@@ -33,6 +33,7 @@ struct ContentView: View {
             guard let u = urls.first(where: \.hasDirectoryPath) else { return false }
             Task { await store.newChat(in: u.path) }; return true
         }
+        .sheet(isPresented: $store.cloning) { CloneSheet(store: store) }
         .alert("That did not work", isPresented: Binding(get: { store.alert != nil }, set: { if !$0 { store.alert = nil } })) {} message: { Text(store.alert ?? "") }
     }
 }
@@ -72,7 +73,10 @@ struct Sidebar: View {
         }
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
-                Button("Open Folder", systemImage: "folder.badge.plus") { store.openFolder() }.buttonStyle(.glass).disabled(store.state == nil)
+                Menu("Open", systemImage: "folder.badge.plus") {
+                    Button("Folder on This Mac…") { store.openFolder() }
+                    Button("From GitHub…") { store.cloning = true }.disabled(store.state?.internet.blocked != false)
+                }.menuStyle(.button).buttonStyle(.glass).fixedSize().disabled(store.state == nil)
                 Text(store.statusText).lineLimit(2).font(.callout).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 12)
         }
@@ -102,7 +106,10 @@ struct Welcome: View {
         else {
             ContentUnavailableView { Label("Open a project folder", systemImage: "terminal") } description: {
                 Text("Then say what you want. A model on this Mac reads the code, changes it and tests it. Your code never leaves your Mac.")
-            } actions: { Button("Open Folder") { store.openFolder() }.buttonStyle(.glassProminent).controlSize(.large).disabled(store.state == nil) }
+            } actions: {
+                Button("Open Folder") { store.openFolder() }.buttonStyle(.glassProminent).controlSize(.large).disabled(store.state == nil)
+                Button("Open from GitHub") { store.cloning = true }.buttonStyle(.glass).controlSize(.large).disabled(store.state?.internet.blocked != false)
+            }
         }
     }
 }
@@ -114,6 +121,7 @@ struct ChatView: View {
     @State private var items: [Item] = []
     @State private var now: ChatState?
     @State private var shown = 150
+    @AppStorage("gitPanel") private var gitPanel = false
     private var chat: Chat? { now?.chat ?? store.chats.first { $0.id == id } }
 
     var body: some View {
@@ -143,12 +151,18 @@ struct ChatView: View {
                 Composer(store: store, id: id, chat: chat, used: now?.used ?? 0, limit: now?.limit ?? 0, question: now?.pending?.kind == "question", said: items.filter { $0.kind == "user" }.map(\.text))
             }.padding(.horizontal, 28).padding(.vertical, 14).frame(maxWidth: 940)
         }
+        .inspector(isPresented: $gitPanel) {
+            if let f = chat?.folder { GitPanel(store: store, folder: f, chat: id, busy: store.chats.contains { $0.folder == f && $0.status != "idle" }).inspectorColumnWidth(min: 280, ideal: 330, max: 460) }
+        }
         .navigationTitle(chat?.name ?? "").navigationSubtitle(chat?.folderName ?? "")
         .toolbar {
             ToolbarSpacer(.fixed)
             ToolbarItem {
                 Button("Undo Changes", systemImage: "arrow.uturn.backward") { Task { await store.send("undo", ["id": id]) } }
                     .help("Put back the files it changed for your last question").disabled(chat?.canUndo != true)
+            }
+            ToolbarItem {
+                Button("Git", systemImage: "arrow.triangle.branch") { gitPanel.toggle() }.help(gitPanel ? "Hide the Git panel" : "Commits, branches and GitHub").accessibilityAddTraits(gitPanel ? .isSelected : [])
             }
         }
         .task {
@@ -279,7 +293,7 @@ struct ItemView: View, Equatable {
     private var symbol: String {
         switch item.state { case "failed": return "exclamationmark.triangle"; case "refused": return "hand.raised.slash"; case "asking": return "hand.raised"; case "stopped": return "stop.circle"; default: break }
         if item.internet == true { return "globe" }
-        return ["read_file": "doc.text", "show_code": "curlybraces", "search": "magnifyingglass", "list_files": "folder", "run": "terminal", "agent": "person.2", "ask_person": "questionmark.bubble", "todo": "checklist", "skill": "book", "see": "eye", "mcp": "powerplug", "background": "terminal", "hook": "link", "computer": "cursorarrow.click.2"][item.name ?? ""] ?? "wrench"
+        return ["read_file": "doc.text", "show_code": "curlybraces", "search": "magnifyingglass", "list_files": "folder", "run": "terminal", "agent": "person.2", "ask_person": "questionmark.bubble", "todo": "checklist", "skill": "book", "see": "eye", "mcp": "powerplug", "background": "terminal", "hook": "link", "git": "arrow.triangle.branch", "computer": "cursorarrow.click.2"][item.name ?? ""] ?? "wrench"
     }
 }
 
@@ -299,7 +313,7 @@ struct Fold<Content: View>: View {
 
 struct QuestionView: View {
     var store: Store, chat: String, question: Question
-    private var symbol: String { ["internet": "globe", "question": "questionmark.bubble", "plan": "list.bullet.clipboard", "trust": "exclamationmark.shield", "mcp": "powerplug", "window": "macwindow", "computer": "cursorarrow.click.2"][question.kind] ?? "hand.raised" }
+    private var symbol: String { ["internet": "globe", "question": "questionmark.bubble", "plan": "list.bullet.clipboard", "trust": "exclamationmark.shield", "mcp": "powerplug", "window": "macwindow", "git": "arrow.triangle.branch", "computer": "cursorarrow.click.2"][question.kind] ?? "hand.raised" }
     private var options: [String] { question.options ?? [] }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -28,7 +28,7 @@ export function editCustom(change) { const now = readJSON(CUSTOM, {}) || {}; cha
 
 // ---- Permission rules, such as Bash(npm run test:*), Read(.env), Edit(src/**), WebFetch(domain:example.com), mcp__server
 
-export const NAMES = { run: 'Bash', read_file: 'Read', show_code: 'Read', search: 'Grep', list_files: 'Glob', edit_file: 'Edit', write_file: 'Write', web_fetch: 'WebFetch', web_search: 'WebSearch', agent: 'Task', todo: 'TodoWrite', ask_person: 'AskUserQuestion', skill: 'Skill' };
+export const NAMES = { run: 'Bash', git: 'Bash', read_file: 'Read', show_code: 'Read', search: 'Grep', list_files: 'Glob', edit_file: 'Edit', write_file: 'Write', web_fetch: 'WebFetch', web_search: 'WebSearch', agent: 'Task', todo: 'TodoWrite', ask_person: 'AskUserQuestion', skill: 'Skill' };
 export const nameOf = (name, a = {}) => (name === 'mcp' ? `mcp__${a.server}__${a.tool || ''}` : NAMES[name] || name);
 const GROUPS = { Read: ['Read', 'Grep', 'Glob'], Edit: ['Edit', 'Write'], Write: ['Edit', 'Write'], MultiEdit: ['Edit', 'Write'], Agent: ['Task'] };
 const plain = (s) => s.replace(/[.+^${}()|[\]\\"]/g, '\\$&');

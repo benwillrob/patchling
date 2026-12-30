@@ -26,6 +26,9 @@ import { getEyes, pickEyes, vision } from './eyes.js';
 import { result } from '../bench.js';
 import { keyOf, startTrials, stopTrials, trials } from './trials.js';
 import { stopSetup } from '../setup.js';
+import * as P from './gitpanel.js';
+import { diffOf, show } from './git.js';
+import { logout, repos } from './hub.js';
 
 const PORT = +process.env.PATCHLING_CODE_PORT || 4318;
 const same = (a) => { const x = Buffer.from(String(a || '')), y = Buffer.from(token); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -43,6 +46,7 @@ const at = (gb) => room(modelPath(), gb);
 // A model that was just downloaded is tried out right away when nothing else needs the memory. Otherwise that happens before its first chat.
 const free = () => { if (trials.running) throw new Error('Your models are being tested. Stop that first.'); if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); };
 const helpers = helperApi({ need: needOnline, free, test: (m) => startTrials('helper', [m]) });
+const open = (f) => { if (!(settings.folders || []).includes(f)) throw new Error('That folder is not open in Patchling Code.'); return f; };
 const idle = () => !trials.running && ![...C.chats.values()].some((c) => c.live.busy);
 arrived.tell = async (dir, what) => {
   try {
@@ -63,6 +67,20 @@ const api = {
   }),
   'GET watch': (q) => C.watch(q.id, +q.after || 0),
   'GET files': async (q) => { const c = C.chats.get(q.id); if (!c) throw new Error('That chat no longer exists.'); const want = String(q.like || '').toLowerCase(); return (await listFiles(c.folder)).filter((f) => f.toLowerCase().includes(want)).sort((a, b) => path.basename(b).toLowerCase().startsWith(want) - path.basename(a).toLowerCase().startsWith(want) || a.length - b.length).slice(0, 8); },
+  // Git and GitHub, for the panel beside the chat.
+  'GET git': (q) => P.overview(open(q.folder)),
+  'GET git-change': (q) => diffOf(open(q.folder), String(q.file || '')),
+  'GET git-commit': async (q) => ({ text: await show(open(q.folder), String(q.id || '')) }),
+  'GET git-pull': (q) => P.pull(open(q.folder)),
+  'POST git': (_, b) => P.act(b),
+  'POST git-link': (_, b) => P.link(b),
+  'GET github': (q) => P.hub(q),
+  'GET github-repos': () => repos(),
+  'POST github-login': (_, b) => P.login(String(b.host || '')),
+  'POST github-cancel': () => P.cancelLogin(),
+  'POST github-logout': () => logout(),
+  'POST clone': (_, b) => { P.clone(b); }, // runs on; GET github tells how it goes
+  'POST stop-clone': () => P.stopClone(),
   'POST chat': (_, b) => ({ id: C.create(b.folder, b.mode).id }),
   'POST send': (_, b) => C.send(b.id, b.text, b.pictures),
   'POST answer': (_, b) => C.answer(b.id, b.asked, ['yes', 'always'].includes(b.allow) ? b.allow : 'no', b.text),

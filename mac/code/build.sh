@@ -14,7 +14,7 @@ A="$B/Patchling Code.app/Contents"
 H="$A/Helpers/Patchling Hands.app/Contents"
 mkdir -p "$A/MacOS" "$A/Resources/app" "$H/MacOS" "$H/Resources"
 [ -n "$SEAL" ] && EXE="$A/MacOS/PatchlingCode" || EXE="$B/PatchlingCode"
-swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Code.swift mac/CloseAppsView.swift mac/Shop.swift mac/Helpers.swift mac/code/Store.swift mac/code/Markdown.swift mac/code/Views.swift mac/code/ModelsView.swift mac/code/TeamServer.swift mac/code/Hands.swift mac/code/CodeApp.swift -o "$EXE"
+swiftc -O -parse-as-library -target arm64-apple-macos26.0 mac/Code.swift mac/CloseAppsView.swift mac/Shop.swift mac/Helpers.swift mac/code/Store.swift mac/code/Markdown.swift mac/code/Views.swift mac/code/ModelsView.swift mac/code/TeamServer.swift mac/code/GitPanel.swift mac/code/Hands.swift mac/code/CodeApp.swift -o "$EXE"
 swiftc mac/code/icon.swift -o "$B/icon" && "$B/icon" "$B/icon.iconset" && iconutil -c icns "$B/icon.iconset" -o "$A/Resources/AppIcon.icns"
 cp -R src package.json "$A/Resources/app/"
 # The helper that uses other apps is a program of its own, so the right for it belongs to nothing else. It is built the

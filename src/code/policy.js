@@ -26,6 +26,7 @@ export function block(on) { if (!on && company().blocked) throw new Error('Your 
 // What the sandbox and the connection to a server ask.
 guard.online = online;
 allow.server = (url) => { const c = company(); if (c.problem) throw Object.assign(new Error(c.problem), { broken: true }); if (c.server && c.server !== url) throw Object.assign(new Error(`Your company only allows the team server ${c.server}.`), { broken: true }); };
-// What was already running with internet ends when it is blocked.
-let was = true; export function settle() { const now = online(); if (was && !now) { closeAll(); stopOnline(); closeOnline(); cancelDownload(); } was = now; }
+// What was already running with internet ends when it is blocked. Git and GitHub add themselves here.
+export const leaving = new Set();
+let was = true; export function settle() { const now = online(); if (was && !now) { closeAll(); stopOnline(); closeOnline(); cancelDownload(); for (const end of leaving) end(); } was = now; }
 setInterval(settle, 2000).unref();

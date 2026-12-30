@@ -19,6 +19,8 @@ import { snap } from './snap.js';
 import { map } from './map.js';
 import { stopTask, tasksOf } from './tasks.js';
 import { changeText } from '../rewrite.js';
+import * as P from './gitpanel.js';
+import { logout, who } from './hub.js';
 import * as C from './chat.js';
 
 // What a person can type: /commands, "# something to remember" and "! a command to run".
@@ -26,6 +28,8 @@ const note = (c, text) => { C.put(c, { kind: 'note', text }); };
 const usesGit = async (c) => (await exec('git', ['rev-parse', '--verify', 'HEAD'], { cwd: c.folder })).code === 0;
 const INIT = 'Look around this project and write a file AGENTS.md in its main folder, for assistants that work on it later. At most 40 lines: what the project is, how to run and test it, how the folders are laid out, and habits in the code that are worth keeping. Only write what you saw in the files. If AGENTS.md is already there, read it and improve it.';
 const REVIEW = (what, look) => `Review ${what || 'the changes that are not committed yet; if there are none, the last commit'}. Use git diff, git log and git show to see them, and read the code around them. ${look} For each real problem give the file and line, what goes wrong and when, and how to fix it. Leave out matters of taste. If you find nothing, say so. Do not change any files.`;
+const act = (c, b) => P.act({ folder: c.folder, ...b }).then((r) => note(c, [r.text, r.link].filter(Boolean).join('\n')));
+const LETIT = { commit: 'Commit the changes that are not committed yet. Look at them first with git, do: diff. Then commit them with a short message that says what changed and why, in the style of the messages in git, do: log. Do not change any files.', pr: 'Open a pull request for this branch. Look at what is on it with git, do: diff with the main branch as text, and do: log. If changes are not committed yet, commit them first. If this is the main branch, make a branch for the work first. Then open it with a clear title, and a body that says what changed, why, and how it was tested. Only say it was tested if it was.' };
 const table = (rows) => rows.map(([a, b]) => `${a}  ${b}`).join('\n');
 
 export const BUILT = {
@@ -46,6 +50,21 @@ export const BUILT = {
     const names = (await exec('git', ['diff', 'HEAD', '--name-only', '-z', '--no-ext-diff'], { cwd: c.folder })).stdout.split('\0').filter(Boolean), fresh = (await exec('git', ['ls-files', '-o', '-z', '--exclude-standard'], { cwd: c.folder })).stdout.split('\0').filter(Boolean);
     if (!names.length && !fresh.length) return note(c, 'Everything is committed.');
     for (const f of [...names, ...fresh].slice(0, 20)) { const old = fresh.includes(f) ? '' : (await exec('git', ['show', `HEAD:${f}`], { cwd: c.folder })).stdout; let now = ''; try { now = fs.readFileSync(path.join(c.folder, f), 'utf8'); } catch {} if (/\0/.test(old + now)) { note(c, `${f} is not text.`); continue; } C.put(c, { kind: 'change', file: f, text: clip(changeText(f, 1, old, now), 20000), added: fresh.includes(f), state: 'done' }); }
+  } },
+  git: { any: true, note: 'Show the branch and what is not committed or pushed', run: async (c) => { const s = await P.overview(c.folder); if (!s.uses) return note(c, 'This folder does not use git yet. Type /github create <name> to put it on GitHub.'); note(c, [`${s.branch || 'No branch'}${s.remote ? `, connected to ${s.remote.repo || s.remote.url}` : ', not connected to a repository online'}`, s.busyWith && `A ${s.busyWith} is under way. /merge stop calls a merge off.`, `${s.ahead} to push, ${s.behind} to pull`, ...s.files.slice(0, 40).map((f) => `${f.kind}  ${f.path}`), !s.files.length && 'Everything is committed.', `Branches: ${s.here.join(', ')}`].filter(Boolean).join('\n')); } },
+  commit: { note: 'Commit all changes. Without a message, it writes one', hint: '[message]', title: 'Commit', work: (c, a) => (a ? act(c, { do: 'commit', text: a }) : C.turn(c, LETIT.commit)) },
+  branch: { note: 'Switch to a branch, or make a new one', hint: '<name>', run: (c, a) => act(c, { do: 'branch', text: a }) },
+  merge: { note: 'Merge a branch into this one', hint: '<branch>, or stop', run: (c, a) => act(c, a === 'stop' ? { do: 'abort' } : { do: 'merge', text: a }) },
+  pull: { note: 'Get the newest commits', run: (c) => act(c, { do: 'pull' }) },
+  push: { note: 'Push this branch', run: (c) => act(c, { do: 'push' }) },
+  pr: { note: 'Open a pull request. Without a title, it writes one', hint: '[title]', title: 'Open a pull request', prompt: (c, a) => (a ? `${LETIT.pr}\nUse this title: ${a}` : LETIT.pr) },
+  github: { any: true, note: 'Sign in to GitHub, or connect this folder to a repository', hint: '[login | logout | connect <owner/name> | create <name>]', run: async (c, a) => {
+    const [what, arg = ''] = a.split(/\s+/);
+    if (!what) { const w = await who('github.com', true); return note(c, w.user ? `Signed in to GitHub as ${w.user}.` : w.problem || (online() ? 'Not signed in. Type /github login.' : 'The internet is blocked.')); }
+    if (what === 'login') { const l = await P.login(arg); return note(c, l.code ? `Open ${l.url} and type this code: ${l.code}\nThen type /github to see whether it worked.` : l.error || 'Signed in.'); }
+    if (what === 'logout') { await logout(arg || undefined); return note(c, 'Signed out. Patchling uses the same sign-in, so it is signed out too.'); }
+    if (['connect', 'create'].includes(what) && arg) return note(c, (await P.link({ folder: c.folder, ...(what === 'create' ? { create: arg } : { url: arg }) })).text);
+    throw new Error('Write /github, /github login, /github logout, /github connect <owner/name>, or /github create <name>.');
   } },
   map: { any: true, note: 'Show the most used code of this project', run: async (c) => note(c, map(c.folder, await listFiles(c.folder), { max: 4000 }) || 'There is no code here yet.') },
   memory: { any: true, note: 'Show the instructions it always reads', run: (c) => { const all = instructions(c.folder); note(c, all.length ? all.map((x) => `${x.file} (${x.from})\n${clip(x.text, 1500)}`).join('\n\n') : `There are none yet. Type "# something to remember", or put them in ${memoryFile(c.folder)}. ${path.join(HOME, 'AGENTS.md')} is read in every project.`); } },

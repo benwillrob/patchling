@@ -40,7 +40,7 @@ An example, not tried on real hardware yet. For Qwen4-35B-A3B, from [vLLM's reci
 
 ## Blocking the internet
 
-**Block internet access** on the Models page (or `/internet off`) keeps Patchling Code offline in every mode, Work Alone too: no web pages or searches, no websites in its browser, no internet for commands, no installs, model or helper downloads, no MCP servers and no use of other apps. MCP servers and other apps are off because they run outside the sandbox, where nothing could keep them offline. The team server still works. A single command that is already running when this is switched on may finish; background commands with internet are stopped.
+**Block internet access** on the Models page (or `/internet off`) keeps Patchling Code offline in every mode, Work Alone too: no web pages or searches, no websites in its browser, no internet for commands, no installs, model or helper downloads, no git push, pull or clone, nothing from GitHub, no MCP servers and no use of other apps. MCP servers and other apps are off because they run outside the sandbox, where nothing could keep them offline. The team server still works. A single command that is already running when this is switched on may finish; background commands with internet are stopped.
 
 A company sets it for good with this file, which the app cannot change:
 

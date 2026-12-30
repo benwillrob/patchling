@@ -15,7 +15,7 @@ import { isRemote } from '../remote.js';
 import { needOnline, online, OFF } from './policy.js';
 import { tidy } from '../labels.js';
 import { setupOf, setUp } from '../setup.js';
-import { checkFolder, listFiles, search, about, mentioned, person } from './project.js';
+import { checkFolder, listFiles, search, about, mentioned, person, usesGit } from './project.js';
 import { plan, write, remember, undo as putBack } from './edits.js';
 import { decide, MODES, INSTALLS, WINDOWS } from './rules.js';
 import { map } from './map.js';
@@ -30,6 +30,7 @@ import { trim, tail, pack, unpack, facts, results } from './shrink.js';
 import { listOf, MORE, more, BROWSER, ONLINE, COMPUTER, seeing } from './more.js';
 import { closeBrowser } from './browser.js';
 import { dropPictures, keepPictures, lookAttached, picturesOf } from './pictures.js';
+import { asCommand, fromCommand, GIT, gitLabel, gitTool } from './gittool.js';
 import { realName, SHELL, translate } from './names.js';
 import { canOpen } from './pages.js';
 import { borrowed, release, there } from './hands.js';
@@ -64,6 +65,7 @@ const sight = (c) => `${canOpen() ? `- You have a browser, with the tool browser
   : '- You cannot see how something looks. When that matters, say so: the person can pick a vision model on the Models page.'}`;
 // Small models forget what they can do, or say they cannot. So it is said in words too, from the tools this chat really has.
 const CAN = [['read_file', 'read, search and change the files of the project'], ['run', 'run any terminal command (run), and keep servers running in the background (run with background set to true, then background to read or stop them)'], ['browser', () => `use web pages in a real browser, the ones you build${online() ? ' and real websites' : ''}: click, type, press keys, read errors (browser)`], ['see', 'look at pictures and windows (see)'], ['web_search', 'search the internet and read web pages (web_search, web_fetch), such as for current documentation or an error you do not know. The person is asked, so just call them'],
+  ['git', 'commit, branch, merge, pull, push, open pull requests and read issues (git), when the person asks for it'],
   ['agent', 'give a helper a broad search or a side task (agent)'], ['computer', 'use other apps of this Mac (computer)'], ['mcp', 'use the connected services (mcp)'], ['skill', 'load ready-made instructions (skill)']];
 const able = (c) => { const have = toolsFor(c).map((t) => t.function.name); return `\n- What you can do here, without being told to:\n${CAN.filter(([n]) => have.includes(n) && (n !== 'see' || eyes())).map(([, t]) => `  - ${typeof t === 'function' ? t() : t}`).join('\n')}\n  Never say you lack one of these. When it helps, use it.`; };
 // Working alone, nobody is there to answer, so the model is told to decide and is not given the tool to ask.
@@ -100,7 +102,7 @@ const clumsy = new Set(), noList = { has: (m) => clumsy.has(m) || setupOf(m)?.li
 const toolsFor = (c) => (online() ? toolsOf(c) : toolsOf(c).filter((t) => !LEAVES.includes(t.function.name)).map(local)).filter((t) => (t.function.name !== 'todo' || !noList.has(using(c))) && (t.function.name !== 'ask_person' || !alone(c)));
 // Without internet, what needs it is not offered, so the model does not lose steps on it.
 const LEAVES = ['web_search', 'web_fetch', 'mcp', 'computer'], local = (t) => { if (t.function.name === 'browser') return JSON.parse(JSON.stringify(t).replace(ONLINE, ' It has no internet.').replace('a page of the project, or a website', 'a page of the project').replace(', localhost:3000 or https://example.com', ' or localhost:3000')); if (t.function.name !== 'run') return t; const { internet, ...properties } = t.function.parameters.properties; return { ...t, function: { ...t.function, parameters: { ...t.function.parameters, properties } } }; };
-const toolsOf = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : []), ...(!c.parent && seeing() ? [seeing()] : []), ...(!c.parent && canOpen() ? [BROWSER] : [])]);
+const toolsOf = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(c.git && !c.parent ? [GIT] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : []), ...(!c.parent && seeing() ? [seeing()] : []), ...(!c.parent && canOpen() ? [BROWSER] : [])]);
 
 // ---- What the person sees. Each thing in the chat has a number, and a version that goes up when it changes.
 
@@ -276,6 +278,7 @@ export async function turn(c, text) {
   if ((c.todos || []).every((t) => t.status === 'done')) c.todos = [];
   await ready(c);
   const extra = [first && (await hooks(c, 'SessionStart', { source: 'startup' })).context], said = await hooks(c, 'UserPromptSubmit', { prompt: text }); if (said.block) { put(c, { kind: 'note', text: `A hook stopped this message: ${said.block}` }); return; }
+  c.git ||= !c.trial && await usesGit(c.folder);
   if (first) c.messages.push({ role: 'system', content: rulesFor(c) }); else if (c.messages[0].role === 'system' && c.messages[0].content !== rulesFor(c)) { c.messages[0] = { role: 'system', content: rulesFor(c) }; c.counted = 0; c.used = size(c); } // what changed since, such as a new program
   const shown = await showing(c, text, c.items[turnAt]?.pictures);
   c.messages.push({ role: 'user', content: [first && `${await opening(c)}\n\n---`, ...extra, said.context, c.note, news(c.id), c.mode === 'plan' && PLANNING, text, shown, pointed(mentioned(text, files))].filter(Boolean).join('\n\n') });
@@ -430,7 +433,7 @@ const MEANT = [['todo', ['items']], ['edit_file', ['path', 'old_text', 'new_text
 function asCalls(text) {
   const t = String(text || '').trim().replace(/^```(?:json)?\s*\n([^]*?)\n?```$/, '$1').trim(); if (!/^[[{]/.test(t)) return []; const read = (x) => { try { return JSON.parse(x); } catch {} };
   let j = read(t) ?? read(t.replace(/(["\]}\d]|true|false|null)(\s*\n\s*["{])/g, '$1,$2')); if (j === undefined) { const lines = t.split('\n').filter((l) => l.trim()).map(read); if (lines.some((x) => !x || typeof x !== 'object')) return []; j = lines; } if (!j || typeof j !== 'object') return [];
-  const known = new Map([...TOOLS, SKILL, MCP, COMPUTER, BROWSER, seeing()].filter(Boolean).map((x) => [x.function.name, x.function.parameters.properties])), nameOf = (n) => (SHELL.test(n) ? 'run' : known.has(n) ? n : ''), anyName = (n) => { const r = realName(n, (x) => known.has(x)); return known.has(r) ? r : ''; }, isObject = (x) => x && typeof x === 'object' && !Array.isArray(x);
+  const known = new Map([...TOOLS, SKILL, MCP, GIT, COMPUTER, BROWSER, seeing()].filter(Boolean).map((x) => [x.function.name, x.function.parameters.properties])), nameOf = (n) => (SHELL.test(n) ? 'run' : known.has(n) ? n : ''), anyName = (n) => { const r = realName(n, (x) => known.has(x)); return known.has(r) ? r : ''; }, isObject = (x) => x && typeof x === 'object' && !Array.isArray(x);
   const steps = (x) => Array.isArray(x) && x.length > 0 && x.every((y) => isObject(y) && typeof y.text === 'string' && y.status), call = (name, args) => ({ name, arguments: typeof args === 'string' ? args : JSON.stringify(args) });
   const from = (x) => {
     if (steps(x)) return [call('todo', { items: x })]; if (!isObject(x)) return []; const named = isObject(x.function) ? x.function : x, args = named.arguments ?? named.parameters;
@@ -451,14 +454,14 @@ const garbled = (text) => /^\s*(?:```(?:json)?\s*)?[[{]/.test(text || '') && /"(
 export function written(text = '') {
   const bare = asCalls(text); if (bare.length) return bare.map((f, i) => ({ id: `text_${i}`, type: 'function', function: f }));
   // Models write the names they were taught.
-  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); const all = [...TOOLS, SKILL, MCP, COMPUTER, BROWSER, seeing()].filter(Boolean).map((t) => t.function.name); k.name = realName(k.name, (n) => all.includes(n)); return all.includes(k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
+  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); const all = [...TOOLS, SKILL, MCP, GIT, COMPUTER, BROWSER, seeing()].filter(Boolean).map((t) => t.function.name); k.name = realName(k.name, (n) => all.includes(n)); return all.includes(k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
 }
 
 // ---- Tools
 
 export const one = (s, n = 90) => { const l = String(s ?? '').trim().split('\n'); return l[0].slice(0, n) + (l.length > 1 || l[0].length > n ? ' …' : ''); };
 export const label = (name, a = {}) => ({ list_files: `List ${a.path && a.path !== '.' ? a.path : 'files'}`, search: `Search “${one(a.pattern, 60)}”${a.path ? ` in ${a.path}` : ''}`, show_code: `Show ${a.name || `${a.path || 'code'}${a.line ? `:${a.line}` : ''}`}`,
-  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}`, see: `Look at ${one(a.picture || 'a picture', 60)}`, computer: `Use ${one(a.app || 'an app', 40)}`, browser: `Browser: ${a.do || 'look'}${a.do === 'close' ? '' : ` ${one(a.text || (a.number ? `number ${a.number}` : ''), 60)}`}`.trim() })[name] || name;
+  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}`, git: gitLabel(a), see: `Look at ${one(a.picture || 'a picture', 60)}`, computer: `Use ${one(a.app || 'an app', 40)}`, browser: `Browser: ${a.do || 'look'}${a.do === 'close' ? '' : ` ${one(a.text || (a.number ? `number ${a.number}` : ''), 60)}`}`.trim() })[name] || name;
 
 // Other names models know this tool and its input by. The chat then shows the right one, so they pick it up.
 function asRun(c, call) {
@@ -466,6 +469,7 @@ function asRun(c, call) {
   try {
     const t = translate(call.function.name, JSON.parse(call.function.arguments || '{}'), takes, c.folder), a = t.a; call.function.name = t.name; if (!a || typeof a !== 'object') return;
     if (t.name === 'run') { let k = a.command ?? a.cmd ?? a.script ?? a.commands; if (Array.isArray(k)) k = /^(\/bin\/)?(ba|z)?sh$/.test(k[0]) && /^-\w*c$/.test(k[1]) ? k[2] : k.map((x) => (/^[\w./:=@%+,-]+$/.test(x) ? x : `'${String(x).replace(/'/g, "'\\''")}'`)).join(' '); if (k !== undefined) a.command = String(k); for (const x of ['cmd', 'script', 'commands']) delete a[x]; }
+    const g = t.name === 'run' && takes.has('git') && !a.background && !a.window && fromCommand(inside(String(a.command || '').trim(), c.folder)); if (g) { call.function.name = 'git'; call.function.arguments = JSON.stringify(g); return; }
     call.function.arguments = JSON.stringify(a);
   } catch { call.function.name = realName(call.function.name, (n) => takes.has(n)); }
 }
@@ -479,12 +483,12 @@ async function use(c, call, turnAt, files, before, cutOff) {
   // The same call again gives the same answer. Models can go round in circles, so this ends it.
   const key = `${name} ${JSON.stringify(Object.entries(a).sort())}`, times = (before.get(key) || 0) + 1; if (top(c).mode !== 'plan' || !['edit_file', 'write_file', 'run'].includes(name)) before.set(key, times);
   if (times > (name === 'browser' ? 20 : 4)) { put(c, { kind: 'note', text: `It kept repeating the same step (${label(name, a)}), so it was stopped. Tell it what to try instead.` }); return { text: 'Stopped: the same call was repeated.', stop: true }; }
-  if (times > 2 && !['run', 'background', 'todo', 'browser'].includes(name)) return bad('You already did exactly this, and nothing has changed since. Use what you know, or do something different.');
-  const input = { edit_file: { file_path: path.join(c.folder, a.path || ''), old_string: a.old_text, new_string: a.new_text }, write_file: { file_path: path.join(c.folder, a.path || ''), content: a.content }, read_file: { file_path: path.join(c.folder, a.path || '') }, mcp: a.arguments || {} }[name] || a;
+  if (times > 2 && !['run', 'git', 'background', 'todo', 'browser'].includes(name)) return bad('You already did exactly this, and nothing has changed since. Use what you know, or do something different.');
+  const input = { edit_file: { file_path: path.join(c.folder, a.path || ''), old_string: a.old_text, new_string: a.new_text }, write_file: { file_path: path.join(c.folder, a.path || ''), content: a.content }, read_file: { file_path: path.join(c.folder, a.path || '') }, mcp: a.arguments || {}, git: { command: asCommand(a) } }[name] || a;
   try {
     const h = await hooks(c, 'PreToolUse', { tool_name: nameOf(name, a), tool_input: input }, nameOf(name, a)); if (h.block) return bad(`A hook of this project said no: ${h.block}`);
     const at = { turnAt, files, before, signal, hook: h.decision };
-    const out = await ({ edit_file: change, write_file: change, run: command })[name]?.(c, name, a, at) ?? await more[name]?.(c, a, at) ?? await look(c, name, a, signal);
+    const out = await ({ edit_file: change, write_file: change, run: command, git: gitTool })[name]?.(c, name, a, at) ?? await more[name]?.(c, a, at) ?? await look(c, name, a, signal);
     if (out.stop) return out;
     const p = await hooks(c, 'PostToolUse', { tool_name: nameOf(name, a), tool_input: input, tool_response: clip(out.text, 4000) }, nameOf(name, a));
     if (out.saved) { // a hook may tidy up the file that was just saved
@@ -612,10 +616,11 @@ async function command(c, name, a, { before, turnAt, files, hook: said }) {
   // It may have changed files, so looking again is fine. Running the very same thing over and over is not.
   if (say !== 'look') for (const k of [...before.keys()]) if (!k.startsWith('run ')) before.delete(k);
   const shut = /Operation not permitted|EPERM|Could not resolve host|ENOTFOUND|ECONNREFUSED/.test(r.out) && (r.code || dry.has(cmd)) ? `\n(Commands can only write in the project folder, and have no internet${online() ? ' unless you set internet to true' : `. ${CUT.slice(0, -1)}`}.)` : '';
+  const own = r.code && c.git && !c.parent && /^git\s/.test(cmd) && /Operation not permitted|could not read Username|Authentication failed/.test(r.out) ? '\n(Commands may not change git here. Use the tool git instead, such as do: commit with the message as text.)' : '';
   const cut = [-1, 134].includes(r.code) && !r.timedOut && !r.out.trim() ? '\n(It was ended from outside, without a message. If it opens a window, run it again with window set to true.)' : '';
   const lack = r.code && !r.timedOut && !c.trial ? advice(await lacking(r.out, c.folder, tmpOf(c), c.live.abort.signal)) : '';
   touch(item, { state: r.code === 0 ? 'done' : 'failed', result: (clip(r.out.trim(), 8000) || (r.code ? `It ended with code ${r.code}.` : 'It worked and printed nothing.')) + did });
-  return { text: `exit code ${r.code}${r.timedOut ? ` (stopped after ${install ? 10 : 2} minutes)` : ''}\n${clip(r.out, Math.max(1500, Math.min(5000, (budget(using(c)) - size(c) - 1500) * 3)))}${lack ? `\n(${lack})` : shut}${cut}${did}` };
+  return { text: `exit code ${r.code}${r.timedOut ? ` (stopped after ${install ? 10 : 2} minutes)` : ''}\n${clip(r.out, Math.max(1500, Math.min(5000, (budget(using(c)) - size(c) - 1500) * 3)))}${lack ? `\n(${lack})` : own || shut}${cut}${did}` };
 }
 // In the sandbox a program that opens a window is ended at once, and nothing says why. A model then "fixes" code that was
 // fine. So this case is recognised, and the person gets a button to open the window, still inside the sandbox.

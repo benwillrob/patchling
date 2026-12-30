@@ -79,7 +79,7 @@ Local models get better every few months, on the same laptop. Each time they do,
 | **To build** | Xcode Command Line Tools with the macOS 26 SDK. Full Xcode is not needed |
 | **Node.js** | A current version. We test with 26 |
 | **To run models** | [mlx-lm](https://github.com/ml-explore/mlx-lm) for MLX models, [llama.cpp](https://github.com/ggml-org/llama.cpp) for GGUF models, which includes everything in the LM Studio shop |
-| **For Patchling** | A GitHub account and the GitHub CLI (`gh`) |
+| **For Patchling, and for GitHub in Patchling Code** | A GitHub account and the GitHub CLI (`gh`) |
 | **Optional** | A Claude API key, to have fixes checked |
 
 How much memory a model needs, roughly:
@@ -233,6 +233,10 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **It is contained.** Commands run in a macOS sandbox: they can only write in the project folder, cannot read the rest of your home folder, and have no internet unless you allow it or let it work alone. A program that opens a window, such as a game, runs in the same sandbox. A rule such as `Read(.env)` hides a file from the model completely. Before it starts, Patchling Code keeps a snapshot, so **Undo** and **Go Back** also cover what commands changed.
 
+**It works with git and GitHub.** Press **Git** above a chat to see what changed, commit, switch or merge branches, push and pull, and open a pull request with its checks. **Open from GitHub** downloads one of your repositories, and **Connect to GitHub** puts a folder there or links it to a repository you have. You sign in on GitHub's own page, and `gh` keeps the sign-in in your keychain. Any other git server works too, with an https or ssh address, except for pull requests. For GitHub Enterprise, type `/github login git.company.com`.
+
+You can also ask for it in the chat: "commit this and open a pull request". The model never sees your sign-in and cannot choose where the code goes. It is asked about each push and pull request. **Working alone** it does not ask, but it only pushes when your own message says so, never to the main branch, and it merges no pull requests. It never pushes by force. Files that often hold secrets, such as `.env`, stay out of a commit unless you pick them. The checks a project runs before a commit run in the sandbox. Its checks before a push do not run. The internet block covers all of this.
+
 **It can use your other apps**, if you switch that on in Settings. It clicks, types and picks menus in an app you allow, while you keep working and your pointer stays yours. It asks before it uses an app, unless it works alone, and every time before it sends, buys or deletes something. A bar on screen shows when it happens, with a Stop button. It never uses Terminal, Finder, System Settings, developer tools, password apps or finance apps, and never fills in passwords. It reads the names of what a window shows instead of pictures, so a small model without eyes can do it. Games and other windows that describe nothing to macOS do not work.
 
 **It tests its own work.** After changing code it compiles it, runs it or runs its tests, and reads what comes back. If it forgets, the app sends it back to do so. With Google Chrome installed it also opens the web pages it makes and uses them.
@@ -251,7 +255,7 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **Long chats shrink by themselves**, because a small Mac leaves little room for them. When a chat is nearly full, results that a newer one replaced go first, then the oldest ones, down to one line that says what was there. Of a command, the errors and the ending stay. Only when that is not enough does the model write notes: the goal, what is done, what it found and what comes next. Later notes update the earlier ones instead of starting over. The app adds what it knows for certain: what you said, the files that changed, and how the last commands ended. The newest steps stay word for word.
 
-**What you may know from Claude Code** works here too: 27 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
+**What you may know from Claude Code** works here too: 35 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
 
 **In the terminal**, after `npm link` in this folder:
 
@@ -276,7 +280,7 @@ Both apps can be open together. They share downloaded models and take turns, so 
 - `mac/`: Patchling's window in SwiftUI. `mac/code/`: Patchling Code's window.
 - `mac/hands/`: the small helper that uses other apps. It is a program of its own, so nothing a model writes gets that right.
 - `src/`: the engine, a small Node server without dependencies that each app starts on 127.0.0.1. `agent.js` runs the steps of a fix, `sandbox.js` contains commands, `model.js` manages memory, `shop.js` is the model shop.
-- `src/code/`: Patchling Code's engine. `chat.js` runs a conversation, `map.js` makes the project map, `edits.js` applies edits, `snap.js` keeps snapshots, `cli.js` is the terminal version.
+- `src/code/`: Patchling Code's engine. `chat.js` runs a conversation, `map.js` makes the project map, `edits.js` applies edits, `snap.js` keeps snapshots, `git.js` and `hub.js` do git and GitHub, `cli.js` is the terminal version.
 - `npm test` runs the tests. No model is needed for them.
 
 ## Thanks
