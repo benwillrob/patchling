@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HOME, readJSON, writeJSON } from './config.js';
+import { byItself } from './ondisk.js';
 
 // A helper is a tiny model made for one big model. It guesses the next few words and the big model checks them all at once,
 // which can be quicker than writing them one by one. Wrong guesses are thrown away, so answers stay as good. Whether it is
@@ -43,7 +44,7 @@ export function chooseHelper(model, on) { known[model] = { ...known[model], choi
 export function removeHelper(model) { const h = mine(model); if (!h) throw new Error('That helper is not installed any more.'); fs.rmSync(h.dir, { recursive: true, force: true }); delete known[model]; save(); }
 
 // For the Models page: the helpers that are here, and how they do.
-export const helpersHere = (models) => models.flatMap((m) => { const h = mine(m.id), k = known[m.id] || {}; return h ? [{ model: m.id, name: m.name, sizeGB: h.bytes / 1e9, page: `https://huggingface.co/${h.repo}`, on: wanted(m.id), without: k.without ?? null, with: k.with ?? null, problem: k.problem || '' }] : []; });
+export const helpersHere = (models) => models.flatMap((m) => { const h = mine(m.id), k = known[m.id] || {}; return h ? [{ model: m.id, name: m.name, sizeGB: h.bytes / 1e9, page: `https://huggingface.co/${h.repo}`, on: wanted(m.id), without: k.without ?? null, with: k.with ?? null, problem: k.problem || '', byItself: byItself(m.id) }] : []; });
 
 // DFlash comes in two kinds that have the same name. Only the newer one has a selector.
 const typeOf = (kind, file) => { if (kind !== 'dflash') return `draft-${kind}`; const b = Buffer.alloc(4 << 20), f = fs.openSync(file, 'r'); let n; try { n = fs.readSync(f, b, 0, b.length, 0); } finally { fs.closeSync(f); } return b.subarray(0, n).includes('dflash.selector_rank') ? 'draft-dflash2' : 'draft-dflash'; };

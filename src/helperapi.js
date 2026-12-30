@@ -2,6 +2,7 @@ import { maxMemoryGB, settings } from './config.js';
 import { overview } from './compat.js';
 import { baseOf, chooseHelper, findHelper, mine, removeHelper } from './helpers.js';
 import { stats, unload } from './model.js';
+import { byItself } from './ondisk.js';
 import { fetchModel, freeDisk, HUB, SPARE } from './suggest.js';
 
 // What both apps can do with helpers. `need` throws when the app may not go online, `free` when a model is busy, and
@@ -18,7 +19,7 @@ export function helperApi({ need = () => {}, free, test }) {
         need(); const out = [], disk = freeDisk();
         for (const m of await all()) {
           const h = !mine(m.id) && await findHelper(m.id, HUB); if (!h) continue; const gb = m.needsGB + h.bytes / 1024 ** 3;
-          out.push({ model: m.id, name: m.name, by: h.by, sizeGB: h.bytes / 1e9, page: `https://huggingface.co/${h.repo}`, blocked: gb > maxMemoryGB ? 'Together they need more memory than this Mac can give' : gb > settings.memoryCapGB ? `Set your memory limit to ${Math.ceil(gb * 2) / 2} GB first` : disk < h.bytes + SPARE ? 'Not enough free disk space' : '' });
+          out.push({ model: m.id, name: m.name, by: h.by, sizeGB: h.bytes / 1e9, page: `https://huggingface.co/${h.repo}`, byItself: byItself(m.id), blocked: gb > maxMemoryGB ? 'Together they need more memory than this Mac can give' : gb > settings.memoryCapGB ? `Set your memory limit to ${Math.ceil(gb * 2) / 2} GB first` : disk < h.bytes + SPARE ? 'Not enough free disk space' : '' });
         }
         return { helpers: out };
       },

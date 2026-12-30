@@ -21,5 +21,7 @@ export const tableOf = (model) => { const all = partsOf(model); return all.lengt
 function guesses(model) {
   const b = Buffer.alloc(65536), key = 'nextn_predict_layers'; try { const f = fs.openSync(model, 'r'); try { fs.readSync(f, b, 0, b.length, 0); } finally { fs.closeSync(f); } const at = b.indexOf(key); return at > 0 && b.readUInt32LE(at + key.length) === 4 && b.readUInt32LE(at + key.length + 4) > 0; } catch { return false; }
 }
+// Whether it does that here, without a helper.
+export const byItself = (model) => !!tableOf(model) && guesses(model);
 // Rows are read when they are needed. Only a file that is mapped can be read that way.
 export const diskArgs = (model, helper = false) => (tableOf(model) ? ['-lm', 'mmap', '-lzm', 'on', '-ot', 'per_layer_token_embd=CPU', ...(!helper && guesses(model) ? ['--spec-type', 'draft-mtp', '--spec-draft-n-max', '2'] : [])] : null);

@@ -2,8 +2,8 @@ import SwiftUI
 
 // Helpers: tiny models that guess ahead for one big model. Both apps show them the same way.
 // Their ids are not just the model, because the list has a row for the model itself, and of two rows with one id only one is shown.
-struct HelperHere: Decodable, Identifiable { var model: String, name: String, sizeGB: Double, page: String, on: Bool, without: Double?, with: Double?, problem: String; var id: String { "helper:" + model } }
-struct HelperOffer: Decodable, Identifiable { var model: String, name: String, by: String, sizeGB: Double, page: String, blocked: String; var id: String { "offer:" + model } }
+struct HelperHere: Decodable, Identifiable { var model: String, name: String, sizeGB: Double, page: String, on: Bool, without: Double?, with: Double?, problem: String, byItself: Bool; var id: String { "helper:" + model } }
+struct HelperOffer: Decodable, Identifiable { var model: String, name: String, by: String, sizeGB: Double, page: String, byItself: Bool, blocked: String; var id: String { "offer:" + model } }
 // The model that is loaded now, and whether its helper is at work.
 struct HelperLive: Decodable { var model: String, running: Bool, guessed: Int, right: Int }
 struct HelperOffers: Decodable { var helpers: [HelperOffer] }
@@ -27,6 +27,8 @@ struct HelpersSection: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Helper for \(h.name)").fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                         Text(result(h)).font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                        if h.byItself { own }
+                        if h.on, h.without == nil { Label("Not measured, so it may be slowing the model down. Press Measure to find out", systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
                         Label(state(h), systemImage: live?.model == h.model && live?.running == true ? "bolt.circle.fill" : h.on ? "checkmark.circle.fill" : "circle.slash").font(.callout).foregroundStyle(h.on ? Color.green : .secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
@@ -40,6 +42,7 @@ struct HelpersSection: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Helper for \(o.name)").fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                         Text("From \(o.by). \(size(o.sizeGB)) download, and as much memory while it runs").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        if o.byItself { own }
                         if !o.blocked.isEmpty { Text(o.blocked).font(.callout).foregroundStyle(.orange) }
                     }
                     Spacer()
@@ -57,6 +60,7 @@ struct HelpersSection: View {
             }.padding(.vertical, 5)
         } header: { Text("Helper models") }
     }
+    private var own: some View { Text("This model already guesses ahead by itself. A helper takes the place of that, and can be slower").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
     private func size(_ gb: Double) -> String { "\(gb.formatted(.number.precision(.fractionLength(1)))) GB" }
     private func result(_ h: HelperHere) -> String {
         if !h.problem.isEmpty { return "Could not be measured: \(h.problem)" }
