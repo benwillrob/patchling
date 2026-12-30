@@ -255,7 +255,7 @@ You can also ask for it in the chat: "commit this and open a pull request". The 
 
 **Long chats shrink by themselves**, because a small Mac leaves little room for them. When a chat is nearly full, results that a newer one replaced go first, then the oldest ones, down to one line that says what was there. Of a command, the errors and the ending stay. Only when that is not enough does the model write notes: the goal, what is done, what it found and what comes next. Later notes update the earlier ones instead of starting over. The app adds what it knows for certain: what you said, the files that changed, and how the last commands ended. The newest steps stay word for word.
 
-**What you may know from Claude Code** works here too: 35 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
+**What you may know from Claude Code** works here too: 38 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
 
 **In the terminal**, after `npm link` in this folder:
 
