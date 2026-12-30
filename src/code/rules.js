@@ -13,11 +13,15 @@ export const onlyLooks = (cmd) => cmd.split(/\s*(?:&&|\|)\s*/).every((c) => LOOK
 export function decide(mode, name, a, allowed = [], rules = { deny: [], ask: [], allow: [] }) {
   if (rules.deny.some((r) => matches(r, name, a))) return 'denied';
   const say = usual(mode, name, a, allowed); if (say === 'planning') return say;
-  if (rules.ask.some((r) => matches(r, name, a))) return 'ask';
-  // A rule can never give a command the internet: that is asked every time.
+  if (rules.ask.some((r) => matches(r, name, a))) return 'ask'; // the person wrote this one themselves
+  // Working alone nobody is asked. The sandbox still holds every command, and undo brings files back. Throwing changes
+  // away with git needs the right to write git's own files; deleting branches does not get it, because undo cannot help there.
+  if (mode === 'auto' && say === 'ask') return name === 'run' && !a.internet && !a.window && PUTS_BACK.test(String(a.command || '').trim()) ? 'trusted' : 'yes';
+  // In the other modes a rule can never give a command the internet: that is asked every time.
   return say === 'ask' && !(name === 'run' && (a.internet || a.window || suspicious(a.command) || drastic(String(a.command || '')))) && rules.allow.some((r) => matches(r, name, a, true)) ? (name === 'run' ? 'trusted' : 'yes') : say;
 }
-// What cannot be undone, or throws away a lot, is asked about even when it may work alone.
+const PUTS_BACK = /^git\s+(?:reset|checkout|restore|clean)\b[^;&|<>`$\n]*$/;
+// What cannot be undone, or throws away a lot, is asked about even when that command was allowed by a rule.
 // Folders that are made again by an install or a build are no loss.
 const REMADE = /(^|&&\s*)rm\s+-rf?\s+(?:(?:\.\/)?(?:node_modules|\.venv|dist|build|__pycache__|\.next|\.pytest_cache|target)\/?(?:\s+|$))+(?=$|&&)/g;
 export const drastic = (whole) => { const cmd = whole.replace(REMADE, '$1'); return /(^|[\s;&|(])(rm\s+(-\w*[rf]|--(force|recursive))|git\s+(reset\s+--hard|clean|checkout\s+(--\s|\.)|restore|push|branch\s+-D|stash\s+(drop|clear))|sudo|dd|mkfs\w*|shred|truncate|find\s[^|;&]*-delete|xargs\s+rm)\b/.test(` ${cmd}`) || /(^|[\s;&|(])(find\s[^|;&]*-delete|git\s+checkout\s+(--\s|\.))/.test(` ${cmd}`); };
@@ -36,5 +40,5 @@ function usual(mode, name, a, allowed) {
   if (suspicious(cmd)) return 'ask';
   if (allowed.includes(cmd)) return 'trusted';
   if (drastic(cmd)) return 'ask';
-  return mode === 'auto' ? 'yes' : 'ask';
+  return ['auto', 'trial'].includes(mode) ? 'yes' : 'ask'; // while a model is tested nobody can answer, and it gets nothing beyond the sandbox
 }

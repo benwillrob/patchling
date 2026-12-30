@@ -62,7 +62,13 @@ const sight = () => `${canOpen() ? '- You have a browser for the web pages of th
 const CAN = [['read_file', 'read, search and change the files of the project'], ['run', 'run any terminal command (run), and keep servers running in the background (run with background set to true, then background to read or stop them)'], ['browser', 'use the web pages you build in a real browser: click, type, press keys, read errors (browser)'], ['see', 'look at pictures and windows (see)'], ['web_search', 'search the internet and read web pages (web_search, web_fetch), such as for current documentation or an error you do not know. The person is asked, so just call them'],
   ['agent', 'give a helper a broad search or a side task (agent)'], ['computer', 'use other apps of this Mac (computer)'], ['mcp', 'use the connected services (mcp)'], ['skill', 'load ready-made instructions (skill)']];
 const able = (c) => { const have = toolsFor(c).map((t) => t.function.name); return `\n- What you can do here, without being told to:\n${CAN.filter(([n]) => have.includes(n) && (n !== 'see' || eyes())).map(([, t]) => `  - ${t}`).join('\n')}\n  Never say you lack one of these. When it helps, use it.`; };
-const rulesFor = (c) => c.system || `${noList.has(using(c)) ? RULES.replace(LIST, '') : RULES}${able(c)}\n${sight()}\n- Programs on this Mac that you can use: ${onThisMac().join(', ')}.${c.trial ? '' : ' If you need another one, install it with run: brew install NAME. The person is asked first.'}` + (STYLES[settings.style] && !c.trial ? `\n- ${STYLES[settings.style]}` : '');
+// Working alone, nobody is there to answer, so the model is told to decide and is not given the tool to ask.
+const alone = (c) => top(c).mode === 'auto';
+const ALONE = '- The person lets you work alone and does not want to be asked anything. Never ask for permission, a confirmation or a choice, and never end with an offer such as "Would you like me to". If something is unclear, take the most sensible meaning, do the whole job now, and say in one sentence at the end what you chose.';
+export const NOBODY = 'Nobody answers while you work alone. Take the most sensible choice yourself, go on, and say at the end what you chose.';
+const unasked = (text) => text.replace('- If the request can mean two very different things, ask with ask_person.', ALONE).replace('; the person is asked first.', '.').replace(' The person is asked, so just call them', ' Just call them').replace(' The person is asked first.', '');
+const rulesFor = (c) => (alone(c) && !c.system ? unasked(told(c)) : told(c));
+const told = (c) => c.system || `${noList.has(using(c)) ? RULES.replace(LIST, '') : RULES}${able(c)}\n${sight()}\n- Programs on this Mac that you can use: ${onThisMac().join(', ')}.${c.trial ? '' : ' If you need another one, install it with run: brew install NAME. The person is asked first.'}` + (STYLES[settings.style] && !c.trial ? `\n- ${STYLES[settings.style]}` : '');
 export const BUILD = '[Planning is over. You can change files and run commands again.]';
 const PLANNING = '[Planning only: nothing can be changed and no command can be run now. Look at the code you need, then answer with a short numbered plan and stop.]';
 
@@ -83,7 +89,7 @@ const [SKILL, MCP] = MORE.slice(-2);
 // Small models can stumble over the to-do list, because it is a list inside a list, and then write all they do as text. Such
 // a model goes on without it.
 const noList = new Set(), LIST = '\n- For work with three or more steps, keep a list with todo. The person follows your work on it, so tick a step off with todo the moment it is finished, such as done: [1].';
-const toolsFor = (c) => toolsOf(c).filter((t) => t.function.name !== 'todo' || !noList.has(using(c)));
+const toolsFor = (c) => toolsOf(c).filter((t) => (t.function.name !== 'todo' || !noList.has(using(c))) && (t.function.name !== 'ask_person' || !alone(c)));
 const toolsOf = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : []), ...(!c.parent && seeing() ? [seeing()] : []), ...(!c.parent && canOpen() ? [BROWSER] : [])]);
 
 // ---- What the person sees. Each thing in the chat has a number, and a version that goes up when it changes.
@@ -249,7 +255,10 @@ async function showing(c, text, pictures = []) {
 export async function turn(c, text) {
   const turnAt = c.items.findLastIndex((i) => i.kind === 'user'), files = await listFiles(c.folder), first = !c.messages.length; c.request = text; c.cfg = c.trial ? { deny: [], ask: [], allow: [], hooks: [], servers: [], wants: [] } : custom(c.folder);
   Object.assign(c.items[turnAt] || {}, { m: c.messages.length, e: c.epoch || 0 });
-  if (c.cfg.open) {
+  if (c.cfg.open && alone(c)) {
+    // These can run outside the sandbox, so without a yes they stay off. That is said once, and never stops the work.
+    if (c.toldOff !== c.cfg.hash) { c.toldOff = c.cfg.hash; put(c, { kind: 'note', text: 'This project comes with hooks, MCP servers or rules of its own. They stay off while it works alone. To allow them, switch to Ask First and send a message.' }); }
+  } else if (c.cfg.open) {
     const r = await ask(c, { kind: 'trust', title: 'This project wants to run things by itself. Allow it?', command: c.cfg.wants.join('\n'), note: 'Hooks run in the sandbox. MCP servers are programs that run with your own rights, outside of it. Allow this only if you trust the project.' });
     if (r.allow === 'stop') return; trust(c.folder, c.cfg.hash, r.allow === 'yes'); c.cfg = custom(c.folder); if (r.note) c.live.queue.push({ text: r.note, item: c.items.at(-1) });
   }
@@ -274,12 +283,12 @@ export async function turn(c, text) {
 }
 // One message to one model, in a folder of its own, for testing it. Nothing is kept and nobody is asked.
 export async function trial(folder, text, model, signal) {
-  const c = { id: `trial-${crypto.randomUUID().slice(0, 8)}`, folder: fs.realpathSync(folder), title: '', mode: 'auto', trial: true, model, only: TOOLS.slice(0, 7).map((t) => t.function.name), items: [], messages: [], steps: [], seen: [], used: 0, note: '', todos: [], live: { ...fresh(), busy: true, abort: new AbortController() } };
+  const c = { id: `trial-${crypto.randomUUID().slice(0, 8)}`, folder: fs.realpathSync(folder), title: '', mode: 'trial', trial: true, model, only: TOOLS.slice(0, 7).map((t) => t.function.name), items: [], messages: [], steps: [], seen: [], used: 0, note: '', todos: [], live: { ...fresh(), busy: true, abort: new AbortController() } };
   const end = () => c.live.abort.abort(); if (signal.aborted) end(); signal.addEventListener('abort', end); put(c, { kind: 'user', text });
   try { await turn(c, text); } finally { signal.removeEventListener('abort', end); stopTasks(c.id); fs.rmSync(tmpOf(c), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } return c;
 }
 async function loop(c, turnAt, files, most = settings.maxSteps) {
-  const signal = c.live.abort.signal; let empty = 0, cut = 0, crashes = 0, early = 0, again = 0, asked = false, listed = false, promised = 0; const before = new Map(); c.live.broken = {};
+  const signal = c.live.abort.signal; let empty = 0, cut = 0, crashes = 0, early = 0, again = 0, asked = false, listed = false, waited = false, promised = 0; const before = new Map(); c.live.broken = {};
   for (let step = 0; ; step++) {
     if (signal.aborted) throw new Error('stopped');
     if (step >= most) { if (!c.parent) put(c, { kind: 'note', text: `It stopped after ${step} steps. Say “go on” to let it carry on.` }); c.messages.push({ role: 'assistant', content: '(Stopped here for now.)' }); return { text: '' }; }
@@ -300,6 +309,8 @@ async function loop(c, turnAt, files, most = settings.maxSteps) {
       if (broken.length) put(c, { kind: 'error', text: `${broken.map(([rel]) => rel).join(', ')} still ${broken.length > 1 ? 'have' : 'has'} a mistake in it, so it will not run yet.` });
       // It said what it is going to do, and then did nothing.
       if (!c.parent && c.mode !== 'plan' && promised < 2 && (garbled(r.text) || announces(r.text) || (planned(r.text) && !/json/i.test(c.items[turnAt]?.text || '')))) { promised++; const plan = planned(r.text) && c.items.findLast((i) => i.kind === 'say'); if (plan) touch(plan, { text: '' }); c.messages.push({ role: 'user', content: garbled(r.text) ? 'You wrote a tool call as text, and it could not be read, so nothing happened. Do not write a list now. Call the next tool you need, such as run or write_file.' : 'You only said what you are going to do. Nothing has happened yet. Do it now with your tools, and answer when it is done.' }); continue; }
+      // Working alone, it asked for a go-ahead instead of doing the job.
+      if (!c.parent && alone(c) && !waited && asksFirst(r.text) && WORK.test(c.items[turnAt]?.text || '') && !TALK.test(c.items[turnAt]?.text || '') && !c.items.slice(turnAt + 1).some((i) => i.kind === 'change' && i.state === 'done')) { waited = true; c.messages.push({ role: 'user', content: `${NOBODY} Do the job now with your tools.` }); continue; }
       // Told once: what it left for the person to run or install, it can do itself.
       const left = !asked && !c.parent && c.mode !== 'plan' && await undone(c, turnAt, r.text); if (left) { asked = true; c.messages.push({ role: 'user', content: left }); continue; }
       const worked = c.items.slice(turnAt + 1).some((i) => (i.kind === 'change' || (i.kind === 'tool' && ['run', 'browser'].includes(i.name))) && i.state === 'done');
@@ -328,6 +339,13 @@ function unticked(c, name, text) {
   if (c.parent || !open(c) || !['edit_file', 'write_file', 'run', 'browser', 'see', 'agent'].includes(name) || /^Error/.test(text) || (c.live.unticked = (c.live.unticked || 0) + 1) < 3) return '';
   c.live.unticked = 0; return `\n\n[Your to-do list, which the person sees:\n${listOf(c)}\nIs one of these finished? Then tick it off now with todo, such as done: [1]. If not, just go on.]`;
 }
+// Whether the person wants something done, or only wants to know something.
+const WORK = /\b(?:make|create|write|build|add|fix|implement|change|code|generate|improve|remove|delete|update|refactor|install|do it)\b/i, TALK = /\b(?:show|explain|example|how (?:do|does|can|would|to)|what|why|don'?t (?:save|write|change))\b/i;
+// Only a question about going on or about what is meant, at the very end. A greeting or a question back in a talk is fine.
+export function asksFirst(text) {
+  const end = String(text || '').trim().split(/\n+|(?<=[.!:])\s+/).filter(Boolean).at(-1) || '';
+  return /\?[*_\s]*$/.test(end) && !/\b(?:what|how) (?:would|do|should|can|may)\b/i.test(end) && /\b(?:would you like (?:me )?to|do you want (?:me )?to|want me to|(?:shall|should|may) I |is it (?:ok|okay|fine|alright) (?:if|to)|(?:could|can) you (?:please )?(?:clarify|confirm|specify)|do you (?:confirm|approve)|would you prefer|which (?:one|option|approach|version) )/i.test(end);
+}
 export function announces(text) {
   const t = String(text || '').trim(), end = t.split(/\n+|(?<=[.!:])\s+/).filter(Boolean).at(-1) || ''; if (!t || t.length > 600 || /\?/.test(end) || /\blet me know\b|\bI(?:'|’)?(?:ll| will) (?:wait|be here|need|not)\b|\b(?:if|once|when|after) you\b/i.test(end)) return false;
   return /^(?:(?:ok(?:ay)?|now|next|first|then|so|great|alright),?\s+)*(?:I(?:'|’)ll|I will|I(?:'|’)m going to|I am going to|let me|let(?:'|’)?s|let us)\s/i.test(end)
@@ -339,7 +357,7 @@ const IDLE = /^\$ (?:ls|cat|head|tail|which|pwd|echo|find|grep|rg|wc|mkdir|touch
 async function undone(c, turnAt, text) {
   const wants = c.items[turnAt]?.text || '', block = String(text || '').match(/```[\w+#.-]*\n([^]*?)(?:\n```|$)/)?.[1] || '';
   // Code in the chat is not a program. It counts only when the person asked to see or understand something.
-  if (!c.trial && block.split('\n').length > 7 && /\b(?:make|create|write|build|add|fix|implement|change|code|generate|do it)\b/i.test(wants) && !/\b(?:show|explain|example|how (?:do|does|can|would|to)|what|why|don'?t (?:save|write|change))\b/i.test(wants) && !c.items.slice(turnAt + 1).some((i) => (i.kind === 'change' && i.state === 'done') || i.state === 'refused')) return 'You only showed the code in your answer. Nothing was saved. Put it into a file of the project with write_file, or change the file with edit_file. Then compile or run it, and say how it went without repeating the code.';
+  if (!c.trial && block.split('\n').length > 7 && /\b(?:make|create|write|build|add|fix|implement|change|code|generate|do it)\b/i.test(wants) && !TALK.test(wants) && !c.items.slice(turnAt + 1).some((i) => (i.kind === 'change' && i.state === 'done') || i.state === 'refused')) return 'You only showed the code in your answer. Nothing was saved. Put it into a file of the project with write_file, or change the file with edit_file. Then compile or run it, and say how it went without repeating the code.';
   const mine = c.items.slice(turnAt + 1), files = mine.filter((i) => i.kind === 'change' && i.state === 'done').map((i) => String(i.file || i.path || i.text || '')); if (!files.length || mine.some((i) => i.state === 'refused')) return '';
   if (!c.trial && files.some((f) => /package\.json|requirements[\w-]*\.txt|pyproject\.toml/.test(f))) { const lack = tell((await needs(c.folder, tmpOf(c), c.live.abort.signal)).filter((n) => !n.tool)); if (lack) return `You are not done. ${lack}\nThen run the code to see that it works.`; }
   const ran = (i) => i.kind === 'tool' && ((i.name === 'run' && !IDLE.test(i.text || '')) || i.name === 'see' || i.name === 'browser');
@@ -430,7 +448,7 @@ async function use(c, call, turnAt, files, before, cutOff) {
   asRun(c, call); const name = call.function.name, signal = c.live.abort.signal; let a;
   const bad = (text, item) => { item ? touch(item, { state: 'failed', result: text }) : put(c, { kind: 'tool', name, text: label(name, a), state: 'failed', result: text }); return { text: `Error: ${text}` }; };
   try { a = JSON.parse(call.function.arguments || '{}'); if (!a || typeof a !== 'object') throw 0; } catch { a = {}; return bad(cutOff ? 'That was too long and was cut off, so nothing was saved. Write the first part of the file with write_file, at most 150 lines. Then add the next part with edit_file and an empty old_text, until it is whole.' : 'The arguments were not valid JSON. Try again.'); }
-  const have = toolsFor(c).map((t) => t.function.name); if (!have.includes(name) && !(name === 'todo' && noList.has(using(c)))) return bad(`There is no tool called ${name}. Use one of: ${have.join(', ')}.`);
+  const have = toolsFor(c).map((t) => t.function.name); if (!have.includes(name) && !(name === 'ask_person' && alone(c) && !c.only) && !(name === 'todo' && noList.has(using(c)))) return bad(`There is no tool called ${name}. Use one of: ${have.join(', ')}.`);
   // Models often put the project's own name in front of a path.
   for (const k of name === 'see' ? ['picture'] : ['path']) if (typeof a[k] === 'string') { if (k === 'picture') a[k] = a[k].trim().replace(/^file:\/\//, ''); const own = path.basename(c.folder), p = a[k].replace(/^\.?\/+(?!Users|private)/, ''); if ((p === own || p.startsWith(`${own}/`)) && !fs.existsSync(path.join(c.folder, own))) a[k] = p.slice(own.length + 1) || '.'; }
   // The same call again gives the same answer. Models can go round in circles, so this ends it.
@@ -519,11 +537,12 @@ async function parses(c, p) {
 
 const HOW = 'It can only change files in this project folder, and has no internet.';
 export const always = (c, cmd) => saveSettings({ allowed: { ...settings.allowed, [c.folder]: [...(settings.allowed?.[c.folder] || []), cmd].slice(-100) } });
-// Installs a program for the whole Mac. This is the one thing that runs outside the sandbox, so the person is asked every time.
+// Installs a program for the whole Mac. This runs outside the sandbox, so only plain names of programs are taken, and the
+// person is asked every time unless it works alone.
 async function program(c, name, a, before, said) {
   const cmd = a.command.trim(), names = programs(cmd), say = decide(top(c).mode, name, { command: cmd, internet: true }, [], c.cfg), item = put(c, { kind: 'tool', name, text: `$ ${cmd}`, state: 'running', internet: true });
   if (!names) { const text = 'Only this works, by itself in one command: brew install NAME'; touch(item, { state: 'failed', result: text }); return { text: `Error: ${text}` }; }
-  const no = await permit(c, ['denied', 'planning'].includes(say) ? say : 'ask', item, { kind: 'internet', title: `Install ${names.join(', ')} on this Mac?`, command: cmd, options: ['Install'], note: 'Homebrew downloads it and installs it for your whole Mac, outside this project. To remove it later: brew uninstall.' }); if (no) return no;
+  const no = await permit(c, say === 'yes' && said === 'ask' ? 'ask' : say, item, { kind: 'internet', title: `Install ${names.join(', ')} on this Mac?`, command: cmd, options: ['Install'], note: 'Homebrew downloads it and installs it for your whole Mac, outside this project. To remove it later: brew uninstall.' }); if (no) return no;
   doing(c, `Installing ${names.join(', ')}`); const r = await exec('brew', ['install', '--formula', ...names], { cwd: os.homedir(), timeout: 900000, signal: c.live.abort.signal, env: { ...process.env, HOMEBREW_NO_ENV_HINTS: '1', NONINTERACTIVE: '1' } });
   if (r.aborted) { touch(item, { state: 'stopped' }); throw new Error('stopped'); } before.clear(); const out = r.out.trim(); touch(item, { state: r.code === 0 ? 'done' : 'failed', result: clip(out, 8000) || `It ended with code ${r.code}.` });
   return { text: `exit code ${r.code}\n${clip(out, 1500)}` };

@@ -69,7 +69,7 @@ struct SettingsView: View {
                     ForEach(s.folders.filter { !$0.allowed.isEmpty }) { f in
                         LabeledContent(f.name) { HStack { Text(f.allowed.joined(separator: "\n")).font(.callout.monospaced()).lineLimit(6); Button("Forget") { Task { await store.send("forget-commands", ["folder": f.path]) } } } }
                     }
-                } header: { Text("Commands it may always run") } footer: { Text(s.folders.allSatisfy(\.allowed.isEmpty) ? "None yet. Choose Always Allow when it asks to run a command." : "Commands can only change files in their project folder, and have no internet unless you allow it that time.") }
+                } header: { Text("Commands it may always run") } footer: { Text(s.folders.allSatisfy(\.allowed.isEmpty) ? "None yet. Choose Always Allow when it asks to run a command." : "Commands can only change files in their project folder, and have no internet unless you allow it that time or let it work alone.") }
             }
         }.formStyle(.grouped).frame(width: 440).fixedSize(horizontal: false, vertical: true)
     }

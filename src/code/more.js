@@ -15,7 +15,7 @@ import { canOpen, isPage, openPage, pageOf } from './pages.js';
 import { closeBrowser, isOpen, shot, step } from './browser.js';
 import { runIn } from '../sandbox.js';
 import { safePath } from '../tools.js';
-import { ask, doing, helper, label, permit, put, seenBy, size, tmpOf, touch } from './chat.js';
+import { ask, NOBODY, doing, helper, label, permit, put, seenBy, size, tmpOf, touch } from './chat.js';
 
 // The tools beyond files and commands.
 const fn = (name, description, properties, required) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -57,6 +57,7 @@ export const more = {
   },
   async ask_person(c, a) {
     if (!a.question) throw new Error('question is required.'); let o = a.options; if (typeof o === 'string') try { o = JSON.parse(o); } catch { o = [o]; } o = (Array.isArray(o) ? o : []).map((x) => String(x?.label ?? x)).filter(Boolean).slice(0, 4);
+    if (mode(c) === 'auto') return { text: NOBODY };
     const item = put(c, { kind: 'tool', name: 'ask_person', text: a.question, state: 'asking' }); doing(c, 'Waiting for you');
     const r = await ask(c, { kind: 'question', item: item.i, title: a.question, options: o, note: o.length ? 'Pick one, or write your own answer below.' : 'Write your answer below.' });
     const said = r.note || r.text; if (!said) { touch(item, { state: 'refused' }); return { text: r.allow === 'stop' ? 'Stopped by the person.' : 'The person did not want to answer.', stop: true }; }
@@ -154,7 +155,7 @@ export const more = {
 async function letUse(c, app, a, item) {
   const mine = c.apps || [], known = mine.includes(app.id) || (settings.apps || []).some((x) => x.id === app.id);
   const stop = await permit(c, decide(mode(c), 'computer', { ...a, known }, [], c.cfg), item, { kind: 'computer', title: `Let it use ${app.name}?`, options: [`Allow in This Chat`], always: `Always Allow ${app.name}`, note: `It can read what ${app.name} shows and use its buttons, menus and text fields. It asks again before it sends, buys or deletes something. Stop ends it at any time.` }, () => saveSettings({ apps: [...(settings.apps || []).filter((x) => x.id !== app.id), { id: app.id, name: app.name }] })); if (stop) return stop;
-  if (!known) c.apps = [...mine, app.id];
+  if (!known && mode(c) !== 'auto') c.apps = [...mine, app.id];
 }
 // macOS wants the person to switch each right on themselves, once.
 async function allowed(c, item, check, place) {

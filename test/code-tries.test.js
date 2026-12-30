@@ -56,7 +56,7 @@ test('a model that refuses a level of thinking gets one it knows, without a word
   await talk(c, 'more'); assert.deepEqual(asked().map((r) => r.chat_template_kwargs.reasoning_effort), ['low', 'low']); fs.rmSync(mark);
 });
 test('a build that asks for the internet is tried without it first, and the person is asked only when it asks again', async () => {
-  const [p, c] = auto('dry'), go = { calls: [['run', { command: 'make', internet: true }]] }; fs.writeFileSync(path.join(p.dir, 'Makefile'), 'all:\n\t@echo built\n'); plan(go, { say: 'Built.' }); assert.equal((await talk(c, 'run make')).length, 0); assert.match(told(), /built/);
+  const [p, c] = auto('dry'), go = { calls: [['run', { command: 'make', internet: true }]] }; C.setMode(c.id, 'edits'); settings.allowed = { ...settings.allowed, [c.folder]: ['make'] }; fs.writeFileSync(path.join(p.dir, 'Makefile'), 'all:\n\t@echo built\n'); plan(go, { say: 'Built.' }); assert.equal((await talk(c, 'run make')).length, 0); assert.match(told(), /built/);
   plan(go, { say: 'x.' }); assert.deepEqual((await talk(c, 'again', () => 'no')).map((x) => x.kind), ['internet']);
   for (const y of ['cargo run --release 2>&1 | tail -5', 'go test ./...']) assert.ok(C.tryDry(y), y); for (const n of ['cargo publish', 'cargo run && curl x', 'node a.js', 'git push', 'cargo run $(curl x)']) assert.ok(!C.tryDry(n), n);
 });

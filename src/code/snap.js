@@ -26,7 +26,7 @@ export async function changed(repo, a, b) {
   if (!a || !b || a === b) return { files: [], lost: [] };
   const list = (await git(repo, ['diff-tree', '-r', '-z', '--no-renames', '--name-status', a, b])).stdout.split('\0').filter(Boolean), files = [], lost = [];
   for (let i = 0; i + 1 < list.length; i += 2) {
-    const [how, rel] = [list[i], list[i + 1]], real = path.join(repo, rel); if (files.length >= 60) { lost.push(rel); continue; }
+    const [how, rel] = [list[i], list[i + 1]], real = path.join(repo, rel); if (files.length >= (how === 'D' ? 1000 : 60)) { lost.push(rel); continue; } // what was deleted matters most, because nobody may have been asked
     let before = null, after = null;
     if (how !== 'A') before = (await git(repo, ['cat-file', 'blob', `${a}:${rel}`])).stdout;
     if (how !== 'D') try { after = fs.readFileSync(real, 'utf8'); } catch { continue; }

@@ -35,7 +35,7 @@ test('the vision model takes the place of the other for one look, and the chat g
   assert.ok(stats.context > 4000); assert.equal(c.items.at(-1).text, 'It is red.'); assert.ok(c.items.some((i) => i.name === 'see' && i.state === 'done' && /Which colour\?\n\nA red square/.test(i.result)));
 });
 test('a window it opened can be looked at once macOS allows it, and apps only when they are allowed', async () => {
-  settings.eyes = SEES; settings.computer = true; const p = project('eyes3', { 'w.sh': 'sleep 20\n' }), c = C.create(p.dir); C.setMode(c.id, 'auto'); let times = 0;
+  settings.eyes = SEES; settings.computer = true; const p = project('eyes3', { 'w.sh': 'sleep 20\n' }), c = C.create(p.dir); C.setMode(c.id, 'edits'); let times = 0;
   plan({ calls: [['run', { command: 'bash w.sh', window: true }]] }, see('window'), { say: 'A board.' }, see('Terminal'), see('Notes'), { say: 'A list.' }, see('b99'), { say: 'Done.' });
   const q = await talk(c, 'show it', (s) => { if (/macOS/.test(s.title) && ++times === 2) fs.writeFileSync(path.join(bin, 'maysee'), 'yes'); return 'yes'; });
   assert.deepEqual(q.map((x) => x.title), ['Let this program open a window?', 'macOS has to allow this once', 'macOS has to allow this once', 'Let it use Notes?']); assert.match(q[1].note, /Screen & System Audio Recording/);

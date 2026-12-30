@@ -17,7 +17,7 @@ struct HandsSection: View {
                 else { LabeledContent { Button("Open the Setting") { Task { await store.send("ask-hands", [:]) } } } label: { Text("macOS has to allow it once"); Text("Switch on Patchling Hands under Accessibility.") } }
             }
             ForEach(settings.apps) { a in LabeledContent("Always allowed: \(a.name)") { Button("Forget") { Task { await store.send("forget-app", ["id": a.id]) } } } }
-        } header: { Text("Other apps") } footer: { Text("It asks before it uses an app, and every time before it sends, buys or deletes something. It never uses Terminal, System Settings or password apps.") }
+        } header: { Text("Other apps") } footer: { Text("It asks before it uses an app, unless it works alone, and always before it sends, buys or deletes something. It never uses Terminal, System Settings or password apps.") }
         .task(id: settings.computer) { while !Task.isCancelled { right = try? await store.call("hands"); try? await Task.sleep(for: .seconds(2)) } }
     }
 }

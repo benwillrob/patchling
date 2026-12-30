@@ -37,11 +37,11 @@ test('a no changes nothing and ends the turn, and a message instead says what to
   assert.equal(p.read('sum.js'), FILES['sum.js']); assert.match(told(), /sum\.js was NOT changed[\s\S]*They wrote: only explain it/); assert.equal(c.items.at(-1).text, 'Fine, I only explain.');
   for (const [i, m] of c.messages.entries()) if (m.tool_calls) assert.deepEqual(c.messages.slice(i + 1, i + 1 + m.tool_calls.length).map((x) => x.tool_call_id), m.tool_calls.map((k) => k.id));
 });
-test('planning changes nothing, and working alone still asks for the internet', async () => {
+test('planning changes nothing, and allowing changes still asks for the internet', async () => {
   const p = project('modes'), c = C.create(p.dir, 'plan');
   plan({ calls: [FIX, ['run', { command: 'npm test' }], ['run', { command: 'cat sum.js' }]] }, { say: '1. Change line 2.' });
   assert.deepEqual((await talk(c, 'fix sum', () => 'no')).map((q) => q.kind), ['plan']); assert.equal(c.mode, 'plan'); assert.equal(p.read('sum.js'), FILES['sum.js']); assert.deepEqual(kinds(c), ['user', 'tool:refused', 'tool:refused', 'tool:done', 'say']); assert.match(asked()[0].messages[1].content, /Planning only/);
-  C.setMode(c.id, 'auto'); plan({ calls: [FIX, ['run', { command: 'npm test --silent' }], ['run', { command: 'curl -m 3 https://example.com', internet: true }]] }, { say: 'Done.' });
+  C.setMode(c.id, 'edits'); plan({ calls: [FIX, ['run', { command: 'curl -m 3 https://example.com', internet: true }]] }, { say: 'Done.' });
   const q = await talk(c, 'do it', () => 'no'); assert.deepEqual(q.map((x) => x.kind), ['internet']); assert.equal(q[0].always, ''); assert.match(p.read('sum.js'), /a \+ b/);
 });
 test('allowing always is remembered for changes in this chat and for that one command in this folder', async () => {
@@ -100,7 +100,7 @@ test('calls written as text are understood, and broken ones are explained', asyn
 test('commands that only look are told apart', () => {
   for (const x of ['ls -la', 'git status', 'git log --oneline -5', 'cat a.js | head -20', "git diff 'a b.js'", 'pwd && ls src']) assert.ok(onlyLooks(x), x);
   for (const x of ['ls; rm a', 'cat a > b', 'git commit -m x', 'git diff --output=a', 'ls $(rm a)', 'ls `rm a`', 'cat a || rm a', 'ls & rm a', 'git branch new', 'find . -delete', 'ls\nrm a', 'git log --ext-diff']) assert.ok(!onlyLooks(x), x);
-  assert.equal(decide('auto', 'run', { command: 'npm i', internet: true }, ['npm i']), 'ask'); assert.equal(decide('plan', 'run', { command: 'npm i', internet: true }), 'planning'); assert.equal(decide('auto', 'run', { command: 'cat ~/.ssh/id_rsa; ls' }), 'ask'); assert.equal(decide('edits', 'run', { command: 'make' }), 'ask');
+  assert.equal(decide('edits', 'run', { command: 'npm i', internet: true }, ['npm i']), 'ask'); assert.equal(decide('plan', 'run', { command: 'npm i', internet: true }), 'planning'); assert.equal(decide('edits', 'run', { command: 'cat ~/.ssh/id_rsa; ls' }), 'ask'); assert.equal(decide('edits', 'run', { command: 'make' }), 'ask');
 });
 test('commits work only in a command the person allowed, and git settings and hooks never change', async () => {
   const p = project('git'), tmp = path.join(temp, 'tmp-git'), sh = (c, o) => runIn(p.dir, tmp, c, { timeout: 20000, ...o }); fs.appendFileSync(path.join(p.dir, 'sum.js'), '// more\n');

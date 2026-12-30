@@ -27,7 +27,7 @@ enum Mode: String, CaseIterable, Identifiable {
         case .ask: "Asks before it changes a file or runs a command"
         case .edits: "Changes files by itself, and asks before it runs a command"
         case .plan: "Only looks around and makes a plan"
-        case .auto: "Changes files and runs commands by itself. Still asks for the internet and before it deletes things"
+        case .auto: "Does everything by itself and never stops to ask"
         }
     }
 }
