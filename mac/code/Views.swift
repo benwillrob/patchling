@@ -109,9 +109,11 @@ struct Welcome: View {
             ContentUnavailableView { Label("Open a project folder", systemImage: "terminal") } description: {
                 Text("Then say what you want. A model on this Mac reads the code, changes it and tests it. Your code never leaves your Mac.")
             } actions: {
-                Button("Open Folder") { store.openFolder() }.buttonStyle(.glassProminent).controlSize(.large).disabled(store.state == nil)
-                Button("New Project") { store.starting = true }.buttonStyle(.glass).controlSize(.large).disabled(store.state == nil)
-                Button("Open from GitHub") { store.cloning = true }.buttonStyle(.glass).controlSize(.large).disabled(store.state?.internet.blocked != false)
+                VStack(spacing: 12) {
+                    Button("Open Folder") { store.openFolder() }.buttonStyle(.glassProminent).controlSize(.large).disabled(store.state == nil)
+                    Button("New Project") { store.starting = true }.buttonStyle(.glass).controlSize(.large).disabled(store.state == nil)
+                    Button("Open from GitHub") { store.cloning = true }.buttonStyle(.glass).controlSize(.large).disabled(store.state?.internet.blocked != false)
+                }
             }
         }
     }
