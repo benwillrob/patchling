@@ -68,6 +68,13 @@ test('push and pull, with newer commits online and with both sides changed', asy
   assert.match((await G.pull(p.dir)).text, /Pulled 1 commit\./); assert.equal(p.read('note.txt'), 'hello\n'); assert.match((await G.push(p.dir)).text, /Pushed main/); assert.ok(online(p, 'main').includes('mine')); assert.match((await G.pull(p.dir)).text, /up to date/);
   await G.branch(p.dir, 'solo'); await assert.rejects(G.pull(p.dir), /not online yet/); await G.push(p.dir); assert.equal((await G.status(p.dir)).upstream, 'origin/solo');
 });
+test('a project goes into an empty repository, linked or cloned, and into one with only a README', async () => {
+  const bare = (n) => { const d = path.join(temp, `${n}.git`); execFileSync('git', ['init', '-q', '--bare', '-b', 'main', d]); return d; }, named = (d) => { sh(d, 'config', 'user.name', 'a'); sh(d, 'config', 'user.email', 'a@example.com'); };
+  const one = bare('empty1'), p = project('put', FILES, false); C.create(p.dir); await P.link({ folder: p.dir, url: one }); named(p.dir); await G.commit(p.dir, 'first'); await G.push(p.dir); assert.equal(sh(one, 'log', '--format=%s', 'main'), 'first');
+  const two = bare('empty2'), dir = await G.clone(two, temp, 'cloned'); named(dir); fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n'); await G.commit(dir, 'first'); assert.deepEqual([(await G.status(dir)).upstream, (await G.status(dir)).ahead], ['', 1]);
+  const c = C.create(dir, 'auto'); plan(git({ do: 'push' }), { say: 'ok' }); await talk(c, 'push it'); assert.equal(sh(two, 'log', '--format=%s', 'main'), 'first'); fs.writeFileSync(path.join(dir, 'a.txt'), 'b\n'); await G.commit(dir, 'second'); plan(git({ do: 'push' }), { say: 'ok' }); await talk(c, 'push it'); assert.match(told(), /may not push to main/);
+  const r = pair('readme', { 'README.md': 'hi\n' }), q = project('joins', FILES, false); C.create(q.dir); await P.link({ folder: q.dir, url: r.server }); named(q.dir); await G.commit(q.dir, 'mine'); await assert.rejects(G.push(q.dir), /Pull first/); await G.pull(q.dir); assert.equal(q.read('README.md'), 'hi\n'); assert.equal(q.read('sum.js'), FILES['sum.js']); await G.push(q.dir); assert.ok(online(r, 'main').includes('mine'));
+});
 test('a conflict is told, cannot be committed half done, and can be called off or finished', async () => {
   const p = pair('clash'); p.put('sum.js', 'mine\n'); await G.commit(p.dir, 'mine'); p.theirs('sum.js', 'yours\n'); const r = await G.pull(p.dir); assert.deepEqual(r.conflicts, ['sum.js']); assert.equal((await G.status(p.dir)).busyWith, 'merge');
   await assert.rejects(G.commit(p.dir, 'x'), /still have both versions/); await assert.rejects(G.branch(p.dir, 'x'), /not finished/); await G.abort(p.dir); assert.equal(p.read('sum.js'), 'mine\n');

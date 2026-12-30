@@ -84,14 +84,15 @@ export async function status(folder) {
   const root = await rootOf(folder); if (!root) return { uses: false };
   const [r, remotes] = [await raw(folder, ['status', '--porcelain=v2', '--branch', '--no-renames', '-uall', '-z', '--ignore-submodules=dirty']), await remotesOf(root)]; if (r.code) throw new Error(plain(r, 'status'));
   const s = { uses: true, root, branch: '', first: false, upstream: '', ahead: 0, behind: 0, files: [], outside: 0, remotes }, below = path.relative(root, fs.realpathSync(folder));
-  for (const l of r.stdout.split('\0')) {
+  let ab = false; for (const l of r.stdout.split('\0')) {
     if (l.startsWith('# branch.head ')) s.branch = l.slice(14) === '(detached)' ? '' : l.slice(14); else if (l === '# branch.oid (initial)') s.first = true; else if (l.startsWith('# branch.upstream ')) s.upstream = l.slice(18);
-    else if (l.startsWith('# branch.ab ')) [s.ahead, s.behind] = l.slice(12).split(' ').map((n) => Math.abs(+n));
+    else if (l.startsWith('# branch.ab ') && (ab = true)) [s.ahead, s.behind] = l.slice(12).split(' ').map((n) => Math.abs(+n));
     else if (/^[1u?] /.test(l)) {
       const file = l[0] === '?' ? l.slice(2) : l.split(' ').slice(l[0] === 'u' ? 10 : 8).join(' '), xy = l.split(' ')[1]; if (below && !file.startsWith(`${below}/`)) { s.outside++; continue; }
       s.files.push({ path: file, kind: l[0] === 'u' ? 'conflict' : KIND[l[0] === '?' ? '?' : xy.includes('D') && !fs.existsSync(path.join(root, file)) ? 'D' : xy[0] === 'A' ? 'A' : 'M'], secret: (l[0] === '?' || xy[0] === 'A') && SECRET.test(file) });
     }
   }
+  if (!ab) s.upstream = ''; // it names a branch that is not online, as after cloning an empty repository
   const dir = (await raw(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim(), has = (f) => fs.existsSync(path.join(dir, f));
   s.busyWith = has('MERGE_HEAD') ? 'merge' : has('rebase-merge') || has('rebase-apply') ? 'rebase' : has('CHERRY_PICK_HEAD') ? 'cherry-pick' : has('REVERT_HEAD') ? 'revert' : '';
   s.remote = mainRemote(remotes, s.upstream); s.main = await defaultOf(root, s.remote?.name); s.aside = lines((await raw(root, ['stash', 'list', '--format=%gs'])).stdout).length;
@@ -175,8 +176,8 @@ export async function branch(folder, name) {
   });
 }
 export async function dropBranch(folder, name) { const root = await must(folder); return inTurn(root, async () => { name = await goodBranch(folder, name); if (name === (await status(folder)).branch) throw new Error('You are on that branch. Switch to another one first.'); await git(root, ['branch', '-d', name]); return { text: `Deleted the branch ${name} on this Mac.` }; }); }
-async function mergeIn(folder, s, ref, name) {
-  const before = (await raw(s.root, ['rev-parse', 'HEAD'])).stdout, who = await person(s.root), r = await raw(s.root, [...who, 'merge', '--no-edit', ref], { timeout: 120000 }), now = await status(folder), bad = now.files.filter((f) => f.kind === 'conflict').map((f) => f.path);
+async function mergeIn(folder, s, ref, name, { apart = false } = {}) {
+  const before = (await raw(s.root, ['rev-parse', 'HEAD'])).stdout, who = await person(s.root), r = await raw(s.root, [...who, 'merge', '--no-edit', ...(apart ? ['--allow-unrelated-histories'] : []), ref], { timeout: 120000 }), now = await status(folder), bad = now.files.filter((f) => f.kind === 'conflict').map((f) => f.path);
   if (bad.length) return { text: `${name} and ${s.branch} both changed the same lines of ${bad.join(', ')}. Those files now have both versions in them, between <<<<<<< and >>>>>>>. Keep the right lines, remove the marks, and commit to finish the merge.`, conflicts: bad };
   if (now.busyWith === 'merge' && r.code) { await raw(s.root, ['merge', '--abort']); throw new Error(plain(r, 'merge')); } if (r.code) throw new Error(plain(r, 'merge'));
   return { text: before === (await raw(s.root, ['rev-parse', 'HEAD'])).stdout ? `${s.branch} already has everything from ${name}.` : `Merged ${name} into ${s.branch}.` };
@@ -210,8 +211,11 @@ export async function fetchNow(folder, signal) { const s = await status(folder);
 export async function pull(folder, signal) {
   const s = await fetchNow(folder, signal), r = target(s); calm(s);
   return inTurn(s.root, async () => { const up = s.upstream || `${r.name}/${s.branch}`; if ((await raw(s.root, ['rev-parse', '-q', '--verify', `refs/remotes/${up}`])).code) throw new Error(`${s.branch} is not online yet, so there is nothing to pull.`); if (s.upstream && !s.behind) return { text: 'Already up to date.' };
-    if (s.first) { await git(s.root, ['merge', '-q', '--ff-only', `refs/remotes/${up}`]); return { text: `Pulled ${up}.` }; } const m = await mergeIn(folder, s, `refs/remotes/${up}`, up); return m.conflicts ? m : { text: s.behind ? `Pulled ${s.behind} commit${s.behind > 1 ? 's' : ''}.` : m.text }; });
+    if (s.first) { await git(s.root, ['merge', '-q', '--ff-only', `refs/remotes/${up}`]); return { text: `Pulled ${up}.` }; } // A project that was connected to a repository with a first file in it, such as a README, shares no commit with it yet.
+    const apart = (await raw(s.root, ['merge-base', 'HEAD', `refs/remotes/${up}`])).code === 1 && (await raw(s.root, ['rev-parse', '--is-shallow-repository'])).stdout.trim() === 'false', m = await mergeIn(folder, s, `refs/remotes/${up}`, up, { apart }); return m.conflicts ? m : { text: s.behind ? `Pulled ${s.behind} commit${s.behind > 1 ? 's' : ''}.` : m.text }; });
 }
+// Whether nothing was ever pushed there. Asked online, so an old copy of what is there does not count.
+export async function isEmpty(folder) { const s = await status(folder), r = target(s); return !(await git(s.root, ['ls-remote', '--heads', r.name], { net: true, host: r.host, timeout: 30000 })).trim(); }
 // Always to a branch of the same name, and never by force.
 export async function push(folder, signal) {
   const s = await status(folder), r = target(s); if (s.first) throw new Error('There is no commit to push yet.');

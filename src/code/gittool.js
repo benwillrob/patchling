@@ -8,7 +8,7 @@ import * as H from './hub.js';
 import { always, doing, one, permit, put, seenBy, size, tmpOf, touch } from './chat.js';
 
 // The model's own way to use git and GitHub. It says what it wants; the app does it, after the person agreed. Working alone
-// nobody is asked, so there it only shares what the person asked to share, never on the main branch, and it merges no pull
+// nobody is asked, so there it only shares what the person asked to share, never on the main branch once something is there, and it merges no pull
 // requests. It can never push by force, delete a branch, or say where the code goes: that is what the person connected.
 const fn = (name, description, properties, required) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
 const str = (description) => ({ type: 'string', description });
@@ -47,7 +47,7 @@ export async function gitTool(c, name, a, { before, signal, hook }) {
   if (at.mode === 'auto') {
     if (a.do === 'merge_pull_request') return no('Working alone, you may not merge pull requests. Leave that to the person, and say it is ready.');
     if (!wanted(at, a.do)) return no(`The person did not ask to ${a.do === 'push' ? 'push' : 'open a pull request'}. Leave the work here, and say that it is ready.`);
-    if (SHARES.includes(a.do) && s.branch && G.isMain(s.branch, s.main)) return no(`Working alone, you may not push to ${s.branch}. Make a branch for this work with do: branch, then push that one${s.files.length ? '. Your changes come along' : ''}.`);
+    if (SHARES.includes(a.do) && usual !== 'denied' && s.branch && G.isMain(s.branch, s.main) && !(a.do === 'push' && s.remote && !s.first && await G.isEmpty(c.folder).catch(() => false))) return no(`Working alone, you may not push to ${s.branch}. Make a branch for this work with do: branch, then push that one${s.files.length ? '. Your changes come along' : ''}.`);
   }
   if (['pull', ...SHARES].includes(a.do) && !s.remote && usual !== 'denied') return no('This project is not connected to a repository online. The person can do that in the Git panel, beside the chat.');
   const shown = { commit: ['Commit these changes?', `${a.text}\n\n${(files || s.files.filter((f) => !f.secret).map((f) => f.path)).slice(0, 30).join('\n')}`, 'It stays on this Mac until it is pushed.'], branch: ['Switch to this branch?', a.text, 'A branch that does not exist yet is made.'], merge: ['Merge this branch?', `${a.text} into ${s.branch}`, 'It stays on this Mac until it is pushed.'], push: [`Push ${s.branch} to ${to}?`, `${s.ahead} commit${s.ahead === 1 ? '' : 's'}`, `Everyone who can open that repository can then see it.${G.isMain(s.branch, s.main) ? ' This is the main branch.' : ''}`], pull_request: ['Open this pull request?', [a.text, a.body].filter(Boolean).join('\n\n'), `It pushes ${s.branch} to ${to} first. Everyone who can open that repository can then see it.`], merge_pull_request: ['Merge this pull request on GitHub?', `${s.branch} in ${to}`, 'This changes the project for everyone, and cannot be undone here.'], pull: ['Get the newest commits?', to, 'It changes the files of this project to the newest version.'] }[a.do] || [`${gitLabel(a)}?`, cmd, ''];
