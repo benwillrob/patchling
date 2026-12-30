@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.PATCHLING_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'helpers-'));
-const { baseOf, chooseHelper, findHelper, forced, helperFor, helpersHere, HELPERS_DIR, measuredHelper, mine, removeHelper } = await import('../src/helpers.js');
+const { baseOf, chooseHelper, findHelper, forced, guessesOf, helperFor, helpersHere, HELPERS_DIR, measuredHelper, mine, removeHelper } = await import('../src/helpers.js');
 const { weightsGB } = await import('../src/memory.js'), { inspectFolder } = await import('../src/models.js'), { withHelper } = await import('../src/bench.js'), S = await import('../src/suggest.js');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-')), model = path.join(dir, 'Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'); fs.writeFileSync(model, 'x');
 const put = (base, bytes, more = {}) => { const d = path.join(HELPERS_DIR, base); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'h.gguf'), Buffer.alloc(bytes)); fs.writeFileSync(path.join(d, 'helper.json'), JSON.stringify({ base, file: 'h.gguf', bytes: 1000, type: 'draft-dflash2', repo: 'a/b', ...more })); };
@@ -25,6 +25,13 @@ test('a helper is used only by its own model, when it is all there and was measu
 test('measuring compares the same work with and without', async () => {
   const ways = []; const r = await withHelper(async (_, o = {}) => ({ usage: { completion_tokens: o.max ? 100 : 1, prompt_tokens: 20, prompt_tokens_details: { cached_tokens: 19 } }, seconds: o.max ? (forced.to === 'on' ? 10 : 20) : 1 }), (n, of, on) => ways.push(on));
   assert.deepEqual(ways, [false, true, false]); assert.deepEqual(r, { without: 5, with: 10 }); assert.equal(forced.to, '');
+});
+test('a helper that guesses many words at once is measured that way too, and keeps what was quickest', async () => {
+  put('Muse-Glimmer-1.5-30B', 1000); assert.deepEqual(guessesOf(model), [0, 7]); put('Other-7B', 1000, { type: 'draft-eagle3' }); assert.deepEqual(guessesOf('/x/Other-7B-Q4_K.gguf'), [0]);
+  const args = [], went = (fast) => async (_, o = {}) => { args.push(helperFor(model)?.args.slice(6).join(' ') ?? 'none'); if (fast === 0 && forced.guesses) throw new Error('no'); return { usage: { completion_tokens: o.max ? 100 : 1, prompt_tokens: 20, prompt_tokens_details: { cached_tokens: 19 } }, seconds: !o.max ? 1 : forced.to === 'off' ? 20 : forced.guesses ? fast : 10 }; };
+  const r = await withHelper(went(5), () => {}, [0, 7]); assert.deepEqual(r, { without: 5, with: 20, guesses: 7 }); assert.deepEqual([...new Set(args)], ['none', '', '--spec-draft-n-max 7']);
+  measuredHelper(model, r); assert.deepEqual(helperFor(model).args.slice(-2), ['--spec-draft-n-max', '7']);
+  for (const slow of [15, 0]) assert.deepEqual(await withHelper(went(slow), () => {}, [0, 7]), { without: 5, with: 10 }); measuredHelper(model, { without: 5, with: 10 }); assert.ok(!helperFor(model).args.includes('--spec-draft-n-max')); removeHelper(model);
 });
 test('one is found at the publishers, checked, and put in its place', async () => {
   const body = Buffer.concat([Buffer.from('GGUF dflash.selector_rank'), crypto.randomBytes(500)]), sha256 = crypto.createHash('sha256').update(body).digest('hex'), sha = 'a'.repeat(40), other = (rfilename, size = 5) => ({ rfilename, size, lfs: { sha256: 'x' } });

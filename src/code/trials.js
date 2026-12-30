@@ -4,7 +4,7 @@ import { HOME, settings } from '../config.js';
 import { chat, stats, unload } from '../model.js';
 import { freeGB } from '../memory.js';
 import { keep, speed, withHelper } from '../bench.js';
-import { measuredHelper } from '../helpers.js';
+import { guessesOf, measuredHelper } from '../helpers.js';
 import { stopSetup } from '../setup.js';
 import { runIn } from '../sandbox.js';
 import { chats, testing, trial } from './chat.js';
@@ -57,7 +57,7 @@ async function coding(m, signal) {
   return { read: fast.read, write: fast.write, ...r, peakGB: Math.max(r.peakGB, fast.peakGB) };
 }
 // Whether a helper makes its model quicker on this Mac.
-const helping = (m, signal) => withHelper((messages, o = {}) => chat(messages, [], { signal, model: m.id, think: false, maxTokens: o.max || 1, temperature: 0 }), async (n, of, on) => { Object.assign(trials, { task: on ? 'With its helper' : 'Without its helper', at: n, of }); unload(); stats.context = null; await pause(1500); if (signal.aborted) throw new Error('stopped'); });
+const helping = (m, signal) => withHelper((messages, o = {}) => chat(messages, [], { signal, model: m.id, think: false, maxTokens: o.max || 1, temperature: 0 }), async (n, of, on) => { Object.assign(trials, { task: on ? 'With its helper' : 'Without its helper', at: n, of }); unload(); stats.context = null; await pause(1500); if (signal.aborted) throw new Error('stopped'); }, guessesOf(m.id));
 // The check runs in the sandbox as well, because it runs code a model wrote.
 export async function passes(dir, task, signal) {
   fs.mkdirSync(DIR, { recursive: true }); const tmp = fs.mkdtempSync(path.join(DIR, 'check-')); fs.writeFileSync(path.join(tmp, 'check.mjs'), BEFORE + task.check);

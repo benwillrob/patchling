@@ -2,7 +2,7 @@ import path from 'node:path';
 import { HOME, readJSON, writeJSON } from './config.js';
 import { chat, stats, unload } from './model.js';
 import { freeGB } from './memory.js';
-import { forced, measuredHelper } from './helpers.js';
+import { forced, guessesOf, measuredHelper } from './helpers.js';
 
 // A short, optional test that really runs each model: how fast it reads and writes, how much
 // memory it takes, and how many of three small bugs it can find. One model at a time.
@@ -81,17 +81,21 @@ export async function speed(go) {
 // The same, for a model and its helper.
 export const startHelperBench = (m, { busy }) => startBench([m], { busy, keeps: (id, r) => measuredHelper(id, r.error ? { problem: r.error } : r), work: (m, signal) => {
   if (freeGB() + stats.memoryGB < m.needsGB) throw new Error('Not enough free memory just now. Close some apps and try again.');
-  return withHelper((messages, o = {}) => chat(messages, [], { signal, model: m.id, think: false, maxTokens: o.max || 1, temperature: 0 }), async () => { unload(); await new Promise((r) => setTimeout(r, 1500)); if (signal.aborted) throw new Error('stopped'); });
+  return withHelper((messages, o = {}) => chat(messages, [], { signal, model: m.id, think: false, maxTokens: o.max || 1, temperature: 0 }), async () => { unload(); await new Promise((r) => setTimeout(r, 1500)); if (signal.aborted) throw new Error('stopped'); }, guessesOf(m.id));
 } });
 // How fast a model writes with and without its helper. The run without comes twice, before and after, because a Mac gets slower as it warms up.
-export async function withHelper(go, next) {
-  const got = { on: [], off: [] };
-  try { for (const [i, way] of ['off', 'on', 'off'].entries()) {
-    await next(i + 1, 3, way === 'on'); forced.to = way; await go([{ role: 'user', content: 'Hi' }]); let words = 0, seconds = 0;
-    for (const content of ['Write a JavaScript function that reads CSV text with quoted fields and returns rows. Only the code.', 'Explain in about 150 words how a binary search works.']) {
-      const r = await go([{ role: 'user', content }]), b = await go([{ role: 'user', content }], { max: 220 }); words += b.usage.completion_tokens; seconds += Math.max(0.1, b.seconds - (b.usage.prompt_tokens_details?.cached_tokens ? 0 : r.seconds));
-    }
-    got[way].push(words / seconds);
-  } } finally { forced.to = ''; }
-  return { without: (got.off[0] + got.off[1]) / 2, with: got.on[0] };
+// `guesses` are the numbers of words to guess at once that are tried. Code counts double, because that is what these apps write most.
+export async function withHelper(go, next, guesses = [0]) {
+  const runs = [{ on: false }, ...guesses.map((n) => ({ on: true, n })), { on: false }], TASKS = [[2, 'Write a JavaScript function that reads CSV text with quoted fields and returns rows. Only the code.'], [1, 'Explain in about 150 words how a binary search works.']]; let best = null; const off = [];
+  try { for (const [i, { on, n = 0 }] of runs.entries()) {
+    await next(i + 1, runs.length, on); Object.assign(forced, { to: on ? 'on' : 'off', guesses: n });
+    try {
+      await go([{ role: 'user', content: 'Hi' }]); let words = 0, seconds = 0;
+      for (const [counts, content] of TASKS) {
+        const r = await go([{ role: 'user', content }]), b = await go([{ role: 'user', content }], { max: 220 }); words += counts * b.usage.completion_tokens; seconds += counts * Math.max(0.1, b.seconds - (b.usage.prompt_tokens_details?.cached_tokens ? 0 : r.seconds));
+      }
+      const speed = words / seconds; if (!on) off.push(speed); else if (!best || speed > best.speed) best = { speed, n };
+    } catch (e) { if (!on || !best) throw e; } // it works with fewer guesses, so that is what it gets
+  } } finally { Object.assign(forced, { to: '', guesses: 0 }); }
+  return { without: (off[0] + off[1]) / 2, with: best.speed, ...(best.n && { guesses: best.n }) };
 }

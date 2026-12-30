@@ -19,7 +19,9 @@ const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
 const trialFile = path.join(HOME, 'helpers.json'), known = readJSON(trialFile, {}); // for each model: how fast it was with and without, and what the person chose
 const save = () => { try { writeJSON(trialFile, known); } catch {} };
-export const forced = { to: '' }; // while it is measured: 'on' or 'off'
+export const forced = { to: '', guesses: 0 }; // while it is measured: 'on' or 'off', and how many words it guesses at once (0 is what llama.cpp does by itself, 3)
+// A DFlash helper guesses all its words in one go, so more of them cost it little. For code that can be a lot quicker, so both are measured.
+export const guessesOf = (model) => (/^draft-dflash/.test(mine(model)?.type || '') ? [0, 7] : [0]);
 
 export function mine(model) {
   if (!/\.gguf$/i.test(model || '')) return null; const base = baseOf(model);
@@ -31,7 +33,10 @@ export function mine(model) {
 }
 const wanted = (model) => (forced.to ? forced.to === 'on' : known[model]?.choice ? known[model].choice === 'on' : known[model]?.faster === true);
 // The helper a model runs with, when there is one and it helps.
-export function helperFor(model) { const h = mine(model); return h && wanted(model) ? { file: h.file, GB: h.GB, args: ['--spec-type', h.type, '-md', h.file, '-ngld', '999'] } : null; }
+export function helperFor(model) {
+  const h = mine(model), n = forced.to ? forced.guesses : known[model]?.guesses;
+  return h && wanted(model) ? { file: h.file, GB: h.GB, args: ['--spec-type', h.type, '-md', h.file, '-ngld', '999', ...(n ? ['--spec-draft-n-max', String(n)] : [])] } : null;
+}
 export function measuredHelper(model, r) { known[model] = { ...r, faster: r.with > r.without * 1.05, at: Date.now() }; // a new measurement counts for more than an old choice
   save(); }
 export function chooseHelper(model, on) { known[model] = { ...known[model], choice: on ? 'on' : 'off' }; save(); }

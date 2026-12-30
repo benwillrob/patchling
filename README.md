@@ -241,7 +241,7 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **It gets to know each model.** Models differ in how they mark their thoughts and call their tools. So a new model gets two small jobs right after its download, or before its first chat, and the app remembers what works. `/setup` does it again.
 
-**Helper models** can make a model write faster. A helper is a tiny model that guesses the next few words, and your model checks them, so the answers stay as good. Under Models, press **Find Helpers for My Models**. After the download the app measures the speed with and without it, and only uses it when it helps. This works for GGUF models, in both apps.
+**Helper models** can make a model write faster. A helper is a tiny model that guesses the next few words, and your model checks them, so the answers stay as good. Under Models, press **Find Helpers for My Models**. After the download the app measures the speed with and without it, tries how many words are best guessed at once, and only uses it when it helps. This works for GGUF models, in both apps.
 
 **Models bigger than your memory.** Some new models, such as Qwen4, carry a huge lookup table as a file of its own. Patchling leaves that table on the SSD and loads only the rest: a 28.8 GB Qwen4 35B download takes about 17 GB of memory.
 
