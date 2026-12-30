@@ -20,10 +20,11 @@ export const closeBrowsers = () => { for (const id of [...open.keys()]) closeBro
 // watch those, and Chrome keeps its own talk with Google to itself.
 const ONLINE = '--proxy-bypass-list="<-loopback>" --block-new-web-contents --force-webrtc-ip-handling-policy=disable_non_proxied_udp --disable-domain-reliability --disable-client-side-phishing-detection --disable-default-apps --no-pings --metrics-recording-only --disable-features=AutofillServerCommunication,OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,Translate,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,NetworkTimeServiceQuerying,SigninInterceptBubble,DiceWebSigninInterception';
 const own = (url) => /^(?:file|about|data|blob):/.test(url) || HERE.test(url);
-async function start(id, { repo, tmp, hide, web, may }) {
+// `only` is the one port of this Mac it may reach, for a project that is not the person's own.
+async function start(id, { repo, tmp, hide, web, may, only }) {
   fs.mkdirSync(tmp, { recursive: true }); const dir = fs.mkdtempSync(path.join(fs.realpathSync(tmp), 'browser-'));
   const way = web ? await openWay(may) : null;
-  const { cmd, args, cwd, env } = wrap(repo, tmp, `exec "$CHROME" ${FLAGS} ${way ? `--proxy-server=http://127.0.0.1:${way.port} ${ONLINE} ` : ''}--remote-debugging-pipe --user-data-dir="$DIR/profile" about:blank`, { write: false, local: way ? way.port : true, browser: true, hide, extra: { CHROME, DIR: dir, TMPDIR: `${dir}/` } });
+  const { cmd, args, cwd, env } = wrap(repo, tmp, `exec "$CHROME" ${FLAGS} ${way ? `--proxy-server=http://127.0.0.1:${way.port} ${ONLINE} ` : ''}--remote-debugging-pipe --user-data-dir="$DIR/profile" about:blank`, { write: false, local: way ? way.port : only || true, browser: true, hide, extra: { CHROME, DIR: dir, TMPDIR: `${dir}/` } });
   const p = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] }), b = { said: [], hide: JSON.stringify(hide || []), dead: '', web: !!web }, waiting = new Map(); let n = 0, left = [];
   b.end = (why) => { if (b.dead) return; b.dead = why; for (const w of waiting.values()) w.no(new Error(why)); waiting.clear(); if (open.get(id) === b) open.delete(id); clearTimeout(b.timer); way?.close(); p.kill('SIGKILL'); for (const s of [p.stdio[3], p.stdio[4]]) s?.destroy(); };
   p.on('error', () => b.end('The browser could not start.')); p.on('exit', () => { b.end('The browser stopped.'); setTimeout(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }), 300).unref(); });
@@ -83,8 +84,10 @@ const FIND = (number, words) => `(() => {
   window.__patchlingOne = e; const label = e.labels && [...e.labels].some((l) => l.contains(top));
   return { x, y, off: !!e.disabled, menu: e.tagName === 'SELECT', field: e.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea') || e.isContentEditable, special: e.matches('input[type=range],input[type=date],input[type=time],input[type=color],input[type=month],input[type=datetime-local]'), under: top && !e.contains(top) && !top.contains(e) && !label ? (top.id ? '#' + top.id : top.tagName.toLowerCase()) : '' };
 })()`;
-const value = async (b, expression) => { const r = await b.send('Runtime.evaluate', { expression, returnByValue: true }); if (r.exceptionDetails) throw new Error('The page could not be read.'); return r.result.value; };
-async function settle(b, ms = 400) { await sleep(ms); for (let i = 0; i < 25 && (await value(b, 'document.readyState').catch(() => '')) !== 'complete'; i++) await sleep(200); }
+const value = async (b, expression, ms) => { const r = await b.send('Runtime.evaluate', { expression, returnByValue: true }, ms); if (r.exceptionDetails) throw new Error('The page could not be read.'); return r.result.value; };
+export const stuck = (e) => /does not answer/.test(e?.message);
+// A page that is stuck is given up on at once. Any other error only means that it is still changing to another page.
+async function settle(b, ms = 400) { await sleep(ms); for (let i = 0; i < 25 && (await value(b, 'document.readyState', 8000).catch((e) => { if (stuck(e)) throw e; return ''; })) !== 'complete'; i++) await sleep(200); }
 const HERE = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)/;
 async function show(b) {
   const p = await value(b, LIST), said = [...new Set(b.said.splice(0))];
@@ -93,10 +96,10 @@ async function show(b) {
 export async function shot(id) { const b = open.get(id); if (!b) throw new Error('No page is open. Open one with browser first.'); return (await b.send('Page.captureScreenshot', { format: 'png' })).data; }
 
 // One step. `url` and `web`, whether it may go online, are only there to open a page.
-export async function step(id, { act, url, number, text }, { repo, tmp, hide, signal, web = false, may }) {
+export async function step(id, { act, url, number, text }, { repo, tmp, hide, signal, web = false, may, only }) {
   let b = open.get(id); if (b && (b.hide !== JSON.stringify(hide || []) || (act === 'open' && b.web !== !!web))) { closeBrowser(id); b = null; } // the rules changed
   if (b?.away && act === 'open' && own(url)) { closeBrowser(id); b = null; } // something of a website could still be running in it
-  if (!b) { if (act !== 'open') throw new Error('No page is open. Open one first: do "open", with the page as text.'); b = await start(id, { repo, tmp, hide, web, may }); }
+  if (!b) { if (act !== 'open') throw new Error('No page is open. Open one first: do "open", with the page as text.'); b = await start(id, { repo, tmp, hide, web, may, only }); }
   clearTimeout(b.timer); const stop = () => closeBrowser(id); signal?.addEventListener('abort', stop, { once: true });
   try {
     if (act === 'open') {
@@ -128,10 +131,10 @@ async function key(b, name) {
 }
 
 // Opens a page once, online, and gives back the same as openPage: a picture, its words and what it complained about.
-export async function glance(url, { repo, tmp, hide, signal, may }) {
-  const id = `glance-${Math.random()}`, b = await start(id, { repo, tmp, hide, web: true, may }), stop = () => closeBrowser(id); signal?.addEventListener('abort', stop, { once: true });
+export async function glance(url, { repo, tmp, hide, signal, may, web = true, only }) {
+  const id = `glance-${Math.random()}`, b = await start(id, { repo, tmp, hide, web, may, only }), stop = () => closeBrowser(id); signal?.addEventListener('abort', stop, { once: true });
   try {
-    b.way.local = own(url); const r = await b.send('Page.navigate', { url }, 30000); if (r.errorText) throw new Error(HERE.test(url) ? 'The page did not open. If it needs a server, start that first with run and background set to true.' : 'The page could not be opened.'); await settle(b, 1500);
+    if (b.way) b.way.local = own(url); const r = await b.send('Page.navigate', { url }, 30000); if (r.errorText) throw new Error(HERE.test(url) ? 'The page did not open. If it needs a server, start that first with run and background set to true.' : 'The page could not be opened.'); await settle(b, 1500);
     const p = await value(b, LIST); return { png: await shot(id), said: clip([...new Set(b.said)].join('\n'), 2500), text: clip(p.text.trim(), 2500) };
   } catch (e) { if (signal?.aborted) throw new Error('stopped'); throw e; } finally { signal?.removeEventListener('abort', stop); closeBrowser(id); }
 }

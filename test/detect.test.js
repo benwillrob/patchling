@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WORK } from '../src/config.js';
-import { detect, fits, pythons } from '../src/jobs.js';
+import { detect, fits, pipSaid, pythons } from '../src/jobs.js';
 import { parseIdea, parsePicks, parseVerdict, parseCheck, disowned, pointedAt } from '../src/agent.js';
 
 test('finds the tests of a plain Python project', () => {
@@ -54,6 +54,12 @@ test('Python projects get the newest Python that fits, then older ones', () => {
   assert.ok(fits('>=3.8', 15)); assert.ok(!fits('<3.14', 14)); assert.ok(fits('==3.13.*', 13)); assert.ok(fits('', 15)); assert.ok(fits('>=3', 15)); assert.ok(!fits('~=3.10.0', 11)); assert.ok(Array.isArray(pythons()));
 });
 
+test('a Python that is too new for a package is understood', () => {
+  const out = 'ERROR: Ignored the following versions that require a different python version: 0.52.0 Requires-Python >=3.6,<3.9; 1.26.0 Requires-Python >=3.9,<3.13; 2.3.1 Requires-Python >=3.9,<3.14; 9.0 Requires-Python >=3.15\nERROR: Could not find a version that satisfies the requirement nv_one>=2.3.1 (from nemo-toolkit[asr]) (from versions: none)\nERROR: No matching distribution found for nv_one>=2.3.1 (from nemo-toolkit[asr])\n';
+  const a = pipSaid(out, 14); assert.equal(a.newest, 13); assert.equal(a.why, 'nv_one, which it needs, has no version for Python 3.14.'); assert.equal(pipSaid(out, 13).newest, 12);
+  assert.deepEqual(pipSaid('ERROR: No matching distribution found for tensorrt', 13), { newest: null, why: 'tensorrt, which it needs, has no version for this Mac.' }); assert.equal(pipSaid('x\nerror: subprocess-exited-with-error\n', 13).why, 'subprocess-exited-with-error');
+  const python = [15, 14, 12, 10].map((minor) => ({ minor, file: `/x/python3.${minor}` })), d = detect(project('p9', { 'requirements.txt': 'nemo' }), { python }); assert.deepEqual(d.minors, [15, 14, 12]); assert.equal(d.older(13).minor, 12); assert.match(d.older(11).setup, /^\/x\/python3\.10 /); assert.equal(d.older(9), undefined);
+});
 test('answers seen from small models are read for what they say', () => {
   assert.equal(parseVerdict('The diff modifies the buffer size but does not address hover behavior. The change is unrelated to the reported issue. NO'), 'NO');
   assert.equal(parseVerdict('ASKED: a\nDOES: It does not address much.\nVERDICT: UNSURE'), 'UNSURE');

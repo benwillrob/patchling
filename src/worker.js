@@ -17,7 +17,7 @@ const LIMIT = 5, STUCK = 2;
 
 // Runs one stage of a fix as its own conversation. Every stage shares the same model, memory
 // planning, cycles, crash recovery and tool rules; only the instructions and tools differ.
-export function createWorker({ dir, signal, log, gate, paused, warn }) {
+export function createWorker({ dir, signal, log, gate, paused, warn, more = {} }) {
   const model = modelPath(), weights = weightsGB(model), least = smallestGB(weights), gguf = model.endsWith('.gguf') || /\/blobs\//.test(model);
   if (settings.memoryCapGB < least) throw new Error(`This model needs a memory limit of at least ${least} GB. Raise the limit, or pick a smaller model in Models.`);
   // llama.cpp says itself what a conversation takes. For Qwen4 that is far less than the careful guess, so more fits.
@@ -168,7 +168,7 @@ export function createWorker({ dir, signal, log, gate, paused, warn }) {
             if (!tools.some((d) => d.function.name === name)) throw new Error(`There is no tool called ${name} here.`);
             if (repeats >= 2) throw new Error(`You have made this exact call several times. Try something different, or call ${end}.`);
             if (name === 'run' && suspicious(args.command)) { warn(args.command); throw new Error('Blocked: that command reaches for private files. Nothing in this repository needs it. Fix only the bug itself.'); }
-            result = await callTool(dir, name, args, signal, Math.round(share * 3.2));
+            result = more[name] ? clip(await more[name](args), Math.round(share * 3.2)) : await callTool(dir, name, args, signal, Math.round(share * 3.2));
             book.saw(name, args, result);
             if (name === 'edit_file' || name === 'write_file' || name === 'run') seen = new Map(); // the text may have changed
             if (name === 'edit_file' || name === 'write_file') looked = refused = 0; else if (edit && looks(name, args, test)) looked++;
@@ -203,5 +203,7 @@ function describe(name, a) {
   if (name === 'run') return `run: ${a.command}`;
   if (name === 'search') return `search: ${a.pattern}${a.path ? ' in ' + a.path : ''}`;
   if (name === 'show_code') return `show_code: ${a.name || ''}${a.name && a.path ? ' in ' : ''}${a.path || ''}${a.line ? ':' + a.line : ''}`;
+  if (name === 'browser') return `browser: ${a.do || 'look'}${a.number ? ` ${a.number}` : ''}${a.text ? ` ${clip(String(a.text), 80)}` : ''}`;
+  if (name === 'web_search' || name === 'web_fetch') return `${name}: ${clip(String(a.query || a.url || ''), 200)}`;
   return `${name}: ${a.path || '.'}${a.start_line ? ':' + a.start_line : ''}`;
 }

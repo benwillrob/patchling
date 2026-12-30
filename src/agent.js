@@ -165,9 +165,9 @@ export function parseChoice(text, count) {
   return m && +m[1] >= 1 && +m[1] <= count ? { index: +m[1] - 1, reason: m[2].trim() } : null;
 }
 
-export async function solve({ dir, issue, files, project = '', known = '', testCommand, signal, log, gate, paused, warn, changed, reset, save, restore, combine, diff, proves, testsFor, before, commandFor, check: how = 'test', anyway = false, stage = () => {} }) {
+export async function solve({ dir, issue, files, project = '', known = '', testCommand, signal, log, gate, paused, warn, changed, reset, save, restore, combine, diff, proves, testsFor, before, commandFor, check: how = 'test', anyway = false, stage = () => {}, aids = null }) {
   if (!tried(modelPath()) && !process.env.PATCHLING_NO_SETUP) { await gate(); log('note', 'This model is new here, so it is tried out first. That happens once.'); const s = await setUp(modelPath(), { signal, ask: chat, read: (m) => m.tool_calls || [] }).catch((e) => { if (signal.aborted) throw e; return null; }); if (s && !s.ok) log('note', `It was tried out, and ${s.problem}. A fix may not work with this model.`); }
-  const { ask, work, taken } = createWorker({ dir, signal, log, gate, paused, warn }), repo = `${dir}/repo`;
+  const { ask, work, taken } = createWorker({ dir, signal, log, gate, paused, warn, more: aids?.does }), repo = `${dir}/repo`;
   const report = `Issue #${issue.number}: ${issue.title}\n\n<issue>\n${clip(issue.body || '(no description)', 5000)}\n</issue>${issue.comments ? `\n\n<maintainer_comments>\n${clip(issue.comments, 2000)}\n</maintainer_comments>` : ''}`;
   const hints = known ? `\n\nSimilar problems solved before, possibly elsewhere. Unverified hints:\n<solved>\n${known}\n</solved>` : '';
   const ruledOut = new Map(); // file -> why it is not to blame
@@ -433,8 +433,8 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
     log('note', 'Editing step by step instead.');
     let retries = 0;
     const r = await work({
-      system: SOLVE, tools: definitions, end: 'finish', steps: Math.max(12, left()), edit: true, test: command, first: { path: bug.file, line: bug.line },
-      user: `${report}\n\nLocated cause: ${bug.file}, around line ${bug.line}. ${bug.reason}${hints}\n\n${how === 'build' ? 'There are no tests. Build' : 'Test'} command: ${command || 'none known'}${names()}${feedback}`,
+      system: SOLVE, tools: [...definitions, ...(aids?.tools || [])], end: 'finish', steps: Math.max(12, left()), edit: true, test: command, first: { path: bug.file, line: bug.line },
+      user: `${report}\n\nLocated cause: ${bug.file}, around line ${bug.line}. ${bug.reason}${hints}\n\n${how === 'build' ? 'There are no tests. Build' : 'Test'} command: ${command || 'none known'}${names()}${aids?.words || ''}${feedback}`,
       onEnd: async (a) => {
         if (!bool(a.fixed)) return { fixed: false, reason: a.problem || a.changes || 'The located cause was wrong.' };
         if (!a.problem || !a.changes) return { retry: 'Error: call finish again with both problem (what was wrong) and changes (what you changed).' };
@@ -522,6 +522,7 @@ export async function solve({ dir, issue, files, project = '', known = '', testC
   async function confirm(bug) {
     stage('confirm');
     let gone = false, differs = ''; against = '';
+    const page = await aids?.broke(); if (page) return { confirmed: 'doubt', why: `the project's page has new errors with this change:\n${page}` };
     if (bug.check) {
       log('tool', `try the bug again: ${bug.file}`); const t = await tryBug(bug);
       if (t.state === 'happens') {

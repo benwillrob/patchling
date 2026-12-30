@@ -14,6 +14,7 @@ import { exec } from './exec.js';
 import { clip } from './tools.js';
 import * as library from './library.js';
 import { TEST } from './locate.js';
+import { absent, createAids, inWords } from './aids.js';
 import { bench } from './bench.js';
 import { prBody, holdReason, blockReason, quiet, refusesAI, RULES } from './report.js';
 
@@ -47,6 +48,13 @@ export const fits = (rule, minor) => (rule || '').split(',').every((part) => {
   const n = +m[2], patch = !!m[3] && m[3] !== '.*' && m[3] !== '.0';
   return { '>=': minor >= n, '<=': minor <= n, '==': minor === n, '!=': patch || minor !== n, '~=': m[3] ? minor === n : minor >= n, '>': patch ? minor >= n : minor > n, '<': patch ? minor <= n : minor < n }[m[1]];
 });
+// Why pip could not install something, in one line. `newest` is the newest Python that a package it needs has a version for,
+// when this one (3.<minor>) is too new for it. pip then lists the versions it passed over, with the Pythons they are for.
+export function pipSaid(out, minor) {
+  const wanted = out.match(/No matching distribution found for ([\w.-]+)/)?.[1], tops = wanted ? [...out.matchAll(/Requires-Python ([^;\n]+)/g)].map((m) => +m[1].match(/<\s*3\.(\d+)/)?.[1] - 1).filter((n) => n < minor) : [];
+  const newest = tops.length ? Math.max(...tops) : null, last = out.split('\n').map((l) => l.trim()).filter((l) => /^(ERROR|error|E):?\s/.test(l) && !/^ERROR: Ignored/.test(l)).at(-1) || '';
+  return { newest, why: wanted ? `${wanted}, which it needs, has no version for ${newest ? `Python 3.${minor}` : 'this Mac'}.` : clip(last.replace(/^(ERROR|error|E):?\s*/, ''), 200) };
+}
 const INSTALL = { pnpm: 'brew install pnpm', yarn: 'brew install yarn', bun: 'brew install oven-sh/bun/bun', cargo: 'brew install rust', go: 'brew install go' };
 
 // How to set a project up and check it. "check" says whether that check is its tests or only its build, "needs" names a tool that is missing.
@@ -88,7 +96,10 @@ export function detect(repo, { has: tool = onPath, python = pythons() } = {}) {
     const ok = python.filter((x) => fits(rule, x.minor));
     if (python.length && !ok.length) out.needs = `Python ${rule}`;
     // Newest first. The very newest can be too new for a package, so an older one gets a turn when setup fails.
-    out.setups = (ok.length ? ok.slice(0, 3).map((x) => x.file) : ['python3']).map((x) => [`${x} -m venv --clear .venv`, `${pip} -U pip pytest`, ...install].join(' && '));
+    const by = (x) => [`${x} -m venv --clear .venv`, `${pip} -U pip pytest`, ...install].join(' && ');
+    out.setups = (ok.length ? ok.slice(0, 3).map((x) => x.file) : ['python3']).map(by); out.minors = ok.slice(0, 3).map((x) => x.minor);
+    // The newest Python here that is no newer than 3.<most>.
+    out.older = (most) => { const x = ok.find((p) => p.minor <= most); return x && { setup: by(x.file), minor: x.minor }; };
     out.test = '.venv/bin/python -m pytest -q';
   } else if (has('Package.swift')) out.test = 'swift test --disable-sandbox';
   // Plain Python projects use the built-in test runner and need nothing installed.
@@ -158,7 +169,7 @@ async function work(j, before = []) {
   fs.writeFileSync(path.join(dir, 'package.json'), '{"private":true}\n');
   log('note', `Getting ${j.repo} and issue #${j.number}`);
   const issue = await github.getIssue(j.repo, j.number, signal);
-  j.foreign = !(await github.repoInfo(j.repo)).canPush;
+  const info = await github.repoInfo(j.repo); j.foreign = !info.canPush;
   Object.assign(j, { title: issue.title, url: issue.url, base: await github.clone(j.repo, repo, signal) });
 
   j.noAI = refusesAI(rulesOf(repo));
@@ -179,8 +190,16 @@ async function work(j, before = []) {
   };
   for (const [n, setup] of setups.entries()) {
     log('tool', `setup: ${setup}`);
-    const r = await runSandboxed(dir, setup, { timeout: 900000, network: true, signal }), more = r.code && n < setups.length - 1 && !r.timedOut;
-    log(r.code ? 'error' : 'result', r.code ? `Setup failed, ${more ? 'trying another way' : 'continuing without it'}.\n${clip(r.out, 2000)}` : 'Setup done');
+    const r = await runSandboxed(dir, setup, { timeout: 900000, network: true, signal }), minor = conf.setup === undefined && found.minors?.[n], said = r.code && minor ? pipSaid(r.out, minor) : null;
+    signal.throwIfAborted(); // stopped by the person, which says nothing about the project
+    // Too new a Python for one of its packages: go straight to one that is not, or say which one is missing.
+    if (said?.newest) {
+      const next = found.older(said.newest); setups.length = found.minors.length = n + 1;
+      if (next) { setups.push(next.setup); found.minors.push(next.minor); } else j.needs = `This project needs Python 3.${said.newest}, because ${said.why} To add it, run "brew install python@3.${said.newest}" in Terminal.`;
+    }
+    const more = r.code && n < setups.length - 1 && !r.timedOut, then = more ? (said?.newest ? `trying Python 3.${found.minors[n + 1]}` : 'trying another way') : 'continuing without it';
+    log(r.code ? 'error' : 'result', r.code ? `Setup failed, ${then}.${r.timedOut ? ' It took too long.' : said?.why ? ` ${said.why}` : ''}\n${clip(r.out.split('\n').filter((l) => !/^ERROR: Ignored the following/.test(l)).join('\n'), 2000)}` : 'Setup done');
+    if (r.code && !more && j.needs) log('note', j.needs);
     if (!more) break;
   }
   if (setups.length) await tidy();
@@ -199,13 +218,17 @@ async function work(j, before = []) {
     if (known0.has(command)) return known0.get(command);
     log('tool', `check: ${command}`); const t0 = Date.now();
     let r = await runSandboxed(dir, command, { timeout, signal }), used = command;
-    const more = r.code && conf.setup === undefined && conf.test === undefined ? found.extras(r.out) : '';
+    signal.throwIfAborted(); const more = r.code && conf.setup === undefined && conf.test === undefined ? found.extras(r.out) : '';
     if (more) { log('tool', `setup: ${more}`); await runSandboxed(dir, more, { timeout: 900000, network: true, signal }); await tidy(); r = await runSandboxed(dir, command, { timeout, signal }); }
+    // A package the project uses without listing it. One is reported at a time, so this goes round a few times.
+    const got = new Set(); for (let c; r.code && !r.timedOut && got.size < 4 && conf.setup === undefined && conf.test === undefined && (c = absent(r.out, repo)) && !got.has(c);) {
+      got.add(c); log('tool', `setup: ${c}`); const i = await runSandboxed(dir, c, { timeout: 300000, network: true, signal }); await tidy(); if (i.code) { log('note', 'That package could not be installed.'); break; } r = await runSandboxed(dir, command, { timeout, signal });
+    }
     for (const other of j.check === 'build' && conf.test === undefined && r.code ? found.others : []) {
       const o = await runSandboxed(dir, other, { timeout, signal }); if (o.code) continue;
       log('note', `"${command}" does not work here, so "${other}" is the check.`); used = other; r = o; break;
     }
-    const state = r.code === 0 ? 'passed' : 'failed';
+    signal.throwIfAborted(); const state = r.code === 0 ? 'passed' : 'failed';
     log(r.code ? 'error' : 'result', `${what} before any change: ${state}${r.timedOut ? ', they take too long' : ''} (${Math.max(1, Math.round((Date.now() - t0) / 1000))} s)${r.code ? '\n' + clip(r.out, 1500) : ''}`);
     if (r.code === 127 || r.timedOut) used = '';
     if (j.check === 'build' && await tidy()) { used = ''; log('note', 'Building changes files that belong to the project, so the build is not used as a check.'); }
@@ -214,7 +237,7 @@ async function work(j, before = []) {
   // For a random issue, one or two small test files show in seconds whether tests run on this Mac at all.
   if (j.online) {
     const quick = j.check === 'test' ? smallest(repo, testFiles).map((f) => commandFor(repo, [f], testCommand)).filter(Boolean) : [];
-    let ok = false; for (const c of quick.length ? quick : j.check === 'test' && testCommand ? [testCommand] : []) if ((await before0(c, quick.length ? 30000 : LONG)).state === 'passed') { ok = true; break; }
+    let ok = false; for (const c of quick.length ? quick : j.check === 'test' && testCommand ? [testCommand] : []) if ((await before0(c, quick.length ? 30000 : LONG)).state === 'passed') { ok = true; j.needs = ''; break; }
     if (!ok) { log('note', j.needs || (testCommand && j.check === 'test' ? 'Its tests do not run on this Mac, so they cannot check a fix.' : 'It has no tests that run here.')); return 'roll'; }
   }
   const changed = async () => { await github.git(repo, ['add', '-A']); return (await github.git(repo, ['diff', '--cached', '--name-only'])).trim(); };
@@ -232,7 +255,9 @@ async function work(j, before = []) {
   await refreshHistory(); // merged fixes since last time become lessons
   const known = await library.lookup(issue).catch(() => '');
   if (known) log('note', 'Similar problems solved before:\n' + known);
-  const res = await solve({ dir, issue, files, project: aboutProject(repo), anyway: !!j.anyway, known, testCommand, testsFor, before: before0, commandFor: (list) => commandFor(repo, list, testCommand), check: j.check, proves, stage,
+  issue.body = (issue.body || '') + await inWords(`${issue.body || ''}\n${issue.comments || ''}`, { repo, tmp: path.join(dir, 'tmp'), signal, log, gate });
+  const aids = createAids({ repo, tmp: path.join(dir, 'tmp'), files, issue, open: info.open, signal, log }); let res;
+  try { await aids.first(); res = await solve({ dir, issue, aids, files, project: aboutProject(repo), anyway: !!j.anyway, known, testCommand, testsFor, before: before0, commandFor: (list) => commandFor(repo, list, testCommand), check: j.check, proves, stage,
     reset: async () => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); },
     save: async () => { await changed(); return (await github.git(repo, ['write-tree'])).trim(); },
     // Puts an earlier change on top of what is there now. False when the two touch the same lines.
@@ -242,7 +267,7 @@ async function work(j, before = []) {
     },
     restore: async (tree) => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); await github.git(repo, ['read-tree', '--reset', '-u', tree]); },
     diff: async () => { await changed(); return github.git(repo, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color']); },
-    signal, log, gate, paused: () => worker.paused, changed, warn: (cmd) => { j.warning = `The model tried to reach private files, probably because the issue text told it to. It was blocked. Command: ${cmd.slice(0, 200)}`; save(j); } });
+    signal, log, gate, paused: () => worker.paused, changed, warn: (cmd) => { j.warning = `The model tried to reach private files, probably because the issue text told it to. It was blocked. Command: ${cmd.slice(0, 200)}`; save(j); } }); } finally { aids.end(); }
   const names = await changed();
   Object.assign(j, { prTitle: res.title, problem: res.problem, changes: res.changes, summary: res.summary, tests: res.tests, confirmed: res.confirmed || '', testCommand: res.command || testCommand, baseline: res.baseline || '', whole: res.whole || '', files: names.split('\n').filter(Boolean), finished: Date.now() });
   if (!res.fixed) { j.status = 'gave_up'; j.outOfScope = !!res.outOfScope; save(j); fs.rmSync(dir, { recursive: true, force: true }); return; }
