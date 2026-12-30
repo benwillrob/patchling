@@ -2,6 +2,7 @@ import path from 'node:path';
 import { HOME, readJSON, writeJSON } from './config.js';
 import { chat, stats, unload } from './model.js';
 import { freeGB } from './memory.js';
+import { forced } from './helpers.js';
 
 // A short, optional test that really runs each model: how fast it reads and writes, how much
 // memory it takes, and how many of three small bugs it can find. One model at a time.
@@ -76,4 +77,16 @@ export async function speed(go) {
   const read = (a.usage.prompt_tokens - (a.usage.prompt_tokens_details?.cached_tokens ?? 0)) / a.seconds;
   const b = await go([{ role: 'user', content: 'Explain in about 150 words how a binary search works.' }], { max: 160 });
   return { read, write: b.usage.completion_tokens / Math.max(0.1, b.seconds - b.usage.prompt_tokens / read), peakGB: Math.max(a.peakGB, b.peakGB) };
+}
+// How fast a model writes with and without its helper. The run without comes twice, before and after, because a Mac gets slower as it warms up.
+export async function withHelper(go, next) {
+  const got = { on: [], off: [] };
+  try { for (const [i, way] of ['off', 'on', 'off'].entries()) {
+    await next(i + 1, 3, way === 'on'); forced.to = way; await go([{ role: 'user', content: 'Hi' }]); let words = 0, seconds = 0;
+    for (const content of ['Write a JavaScript function that reads CSV text with quoted fields and returns rows. Only the code.', 'Explain in about 150 words how a binary search works.']) {
+      const r = await go([{ role: 'user', content }]), b = await go([{ role: 'user', content }], { max: 220 }); words += b.usage.completion_tokens; seconds += Math.max(0.1, b.seconds - (b.usage.prompt_tokens_details?.cached_tokens ? 0 : r.seconds));
+    }
+    got[way].push(words / seconds);
+  } } finally { forced.to = ''; }
+  return { without: (got.off[0] + got.off[1]) / 2, with: got.on[0] };
 }

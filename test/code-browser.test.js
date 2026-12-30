@@ -4,12 +4,13 @@ import './code.env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { asked, plan, project, talk, temp, told } from './code.fake.js';
 import { find } from '../src/code/web.js';
 import { decide } from '../src/code/rules.js';
 import { realName, translate } from '../src/code/names.js';
-const C = await import('../src/code/chat.js'), { closeBrowsers, isOpen } = await import('../src/code/browser.js'), skip = !fs.existsSync(CHROME) && 'needs Google Chrome';
+const P = await import('../src/code/policy.js'), { names, openWay } = await import('../src/code/way.js'), C = await import('../src/code/chat.js'), { closeBrowsers, isOpen } = await import('../src/code/browser.js'), skip = !fs.existsSync(CHROME) && 'needs Google Chrome';
 test.after(() => closeBrowsers());
 const auto = (name, files) => { const p = project(name, files), c = C.create(p.dir); C.setMode(c.id, 'auto'); return [p, c]; }, does = (o) => ({ calls: [['browser', o]] });
 const steps = async (c, ...all) => { const heard = []; for (const o of all) { plan(does(o), { say: 'ok' }); await talk(c, 'next'); heard.push(told()); } return heard; };
@@ -25,10 +26,32 @@ test('it opens a page, clicks, types, picks, presses keys and hears what goes wr
 });
 test('its browser reaches nothing beyond the project: no internet, no other files, and no hidden ones', { skip }, async () => {
   const secret = path.join(temp, 'other.js'); fs.writeFileSync(secret, 'document.body.append("LEAKED")');
-  const [, c] = auto('walls', { 'a.html': `<body>mine<script src="${secret}"></script><script>fetch('https://example.com').then(() => document.body.append('ONLINE'), () => document.body.append('offline'))</script></body>` });
-  const [page, web, away, gone] = await steps(c, { do: 'open', text: 'a.html' }, { do: 'open', text: 'https://example.com' }, { do: 'open', text: '../other.html' }, { do: 'open', text: 'localhost:1' });
-  assert.match(page, /mine/); assert.doesNotMatch(page, /LEAKED|ONLINE/); assert.match(web, /use web_fetch/); assert.match(away, /^Error/); assert.match(gone, /did not open/); C.remove(c.id); assert.ok(!isOpen(c.id));
+  const p = project('walls', { 'a.html': `<body>mine<script src="${secret}"></script><script>fetch('https://example.com').then(() => document.body.append('ONLINE'), () => document.body.append('offline'))</script></body>` }), c = C.create(p.dir, 'ask');
+  const [page, web, away, gone] = await steps(c, { do: 'open', text: 'a.html' }, { do: 'open', text: 'https://192.168.1.1/' }, { do: 'open', text: '../other.html' }, { do: 'open', text: 'localhost:1' });
+  assert.match(page, /mine/); assert.doesNotMatch(page, /LEAKED|ONLINE/); assert.match(web, /your own network/); assert.match(away, /^Error/); assert.match(gone, /did not open/); C.remove(c.id); assert.ok(!isOpen(c.id));
   assert.equal(decide('plan', 'browser', { do: 'click' }), 'planning'); assert.equal(decide('plan', 'browser', { do: 'open' }), 'yes'); assert.equal(decide('ask', 'browser', { do: 'click' }), 'yes');
+});
+// Sites of its own stand in for the internet: every name leads to this Mac.
+const site = http.createServer((q, r) => { hits.push([q.headers.host, q.url, q.headers['proxy-authorization']]); r.setHeader('content-type', q.url.endsWith('.js') ? 'text/javascript' : 'text/html'); r.setHeader('access-control-allow-origin', '*'); r.end(q.url.endsWith('.js') ? 'document.body.append(" LIB")' : q.url === '/two' ? '<h1>Second</h1>' : `<title>Site</title><h1>Hello</h1><a href="/two">Next</a><a href="http://bad.test:${site.address().port}/x">Bad</a>`); }), hits = [];
+await new Promise((ok) => site.listen(0, '127.0.0.1', ok)); test.after(() => { site.close(); site.closeAllConnections(); }); const real = names.resolve, at = (host, rest = '/') => `http://${host}:${site.address().port}${rest}`, online = () => { names.resolve = async (h) => (h.endsWith('.test') ? '127.0.0.1' : real(h)); hits.length = 0; };
+test('working alone it opens websites, follows links, and loads what a page of the project needs', { skip }, async () => {
+  online(); const [, c] = auto('web', { 'a.html': `<body>mine<script src="${at('cdn.test', '/lib.js')}"></script></body>` });
+  const [web, two, own] = await steps(c, { do: 'open', text: at('shop.test') }, { do: 'click', text: 'Next' }, { do: 'open', text: 'a.html' }); assert.match(web, /only information[^]*Hello[^]*1 link “Next”/); assert.match(two, /Second/); assert.match(own, /mine LIB/); assert.doesNotMatch(own, /only information/);
+  assert.ok(hits.length >= 3 && hits.every((h) => h[2] === undefined)); // the password of the way out stays here
+  P.block(true); try { assert.ok(!isOpen(c.id)); const [no, still] = await steps(c, { do: 'open', text: at('shop.test') }, { do: 'open', text: 'a.html' }); assert.match(no, /blocked/); assert.match(still, /mine/); assert.doesNotMatch(still, /LIB/); assert.match(asked()[0].messages[0].content, /They have no internet\./); assert.doesNotMatch(JSON.stringify(asked()[0].tools), /real websites/); } finally { P.block(false); }
+});
+test('in the other modes a website is asked about first, and forbidden sites stay shut', { skip }, async () => {
+  online(); const p = project('asks', { 'a.html': `<body>mine<script src="${at('cdn.test', '/lib.js')}"></script></body>`, '.claude/settings.json': '{"permissions":{"deny":["WebFetch(domain:bad.test)"]}}' }), c = C.create(p.dir, 'edits'), go = async (o, say = 'yes') => { plan(does(o), { say: 'ok' }); const q = await talk(c, 'next', () => say); return [q.filter((x) => x.kind === 'internet').length, told()]; };
+  assert.deepEqual((await go({ do: 'open', text: at('shop.test') }, 'no'))[0], 1); assert.equal(hits.length, 0);
+  const [asks, page] = await go({ do: 'open', text: at('shop.test') }); assert.equal(asks, 1); assert.match(page, /Hello/); assert.equal((await go({ do: 'click', text: 'Next' }))[0], 0); await go({ do: 'open', text: at('shop.test') }); await go({ do: 'click', text: 'Bad' }); assert.ok(!hits.some((h) => h[0].startsWith('bad.test')));
+  assert.match((await go({ do: 'open', text: at('bad.test') }))[1], /^Error/); hits.length = 0; const own = await go({ do: 'open', text: 'a.html' }); assert.equal(own[0], 0); assert.match(own[1], /mine/); assert.equal(hits.length, 0);
+});
+test('no other program gets out the way of the browser, and it never leads to this Mac', async () => {
+  names.resolve = real; hits.length = 0; const w = await openWay(), use = (target, auth, method = 'GET') => new Promise((ok) => http.request({ host: '127.0.0.1', port: w.port, method, path: target, headers: auth ? { 'proxy-authorization': `Basic ${Buffer.from(auth).toString('base64')}` } : {} }).on('response', (r) => { r.resume(); ok(r.statusCode); }).on('connect', (r, s) => { s.destroy(); ok(r.statusCode); }).on('error', () => ok(0)).end()), local = `127.0.0.1:${site.address().port}`, key = `${w.user}:${w.pass}`;
+  assert.equal(await use(`http://${local}/`), 407); assert.equal(await use(local, '', 'CONNECT'), 407); assert.equal(await use(local, 'patchling:wrong', 'CONNECT'), 407);
+  for (const h of [local, '192.168.1.1:80', '[::1]:80', '169.254.1.1:80']) { assert.equal(await use(`http://${h}/`, key), 403, h); assert.equal(await use(h, key, 'CONNECT'), 403, h); }
+  online(); assert.equal(await use(at('shop.test'), key), 200); assert.equal(await use(`shop.test:${site.address().port}`, key, 'CONNECT'), 200); P.block(true); try { assert.equal(await use(at('shop.test'), key), 403); } finally { P.block(false); w.close(); names.resolve = real; }
+  assert.equal(await use(at('shop.test'), key), 0);
 });
 test('a page stuck in an endless loop does not hold everything up for ever', { skip, timeout: 45000 }, async () => {
   const [, c] = auto('loop', { 'a.html': '<button onclick="for(;;);">Go</button>' }); const [, stuck] = await steps(c, { do: 'open', text: 'a.html' }, { do: 'click', number: 1 }); assert.match(stuck, /^Error: The page does not answer/);

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HOME } from './config.js';
 import { isTable } from './ondisk.js';
+import { isHelper } from './helpers.js';
 
 const GB = 1024 ** 3, H = os.homedir();
 const ls = (d) => { try { return fs.readdirSync(d).filter((f) => !f.startsWith('.')); } catch { return []; } };
@@ -11,7 +12,7 @@ const entry = (name, source, format, file, bytes, problem) => ({ id: file, name,
 
 export function inspectFolder(dir, name, source) {
   const files = ls(dir), out = [];
-  for (const f of files.filter((f) => f.endsWith('.gguf') && !/mmproj/i.test(f))) {
+  for (const f of files.filter((f) => f.endsWith('.gguf') && !/mmproj/i.test(f) && !isHelper(f))) {
     const shard = f.match(/^(.*)-(\d{5})-of-(\d{5})\.gguf$/);
     if (shard && shard[2] !== '00001') continue;
     const parts = shard ? Array.from({ length: +shard[3] }, (_, i) => `${shard[1]}-${String(i + 1).padStart(5, '0')}-of-${shard[3]}.gguf`) : [f];

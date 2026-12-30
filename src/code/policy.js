@@ -4,6 +4,7 @@ import { guard } from '../sandbox.js';
 import { address, allow } from '../remote.js';
 import { closeAll } from './mcp.js';
 import { stopOnline } from './tasks.js';
+import { closeOnline } from './browser.js';
 import { cancelDownload } from '../suggest.js';
 
 // Whether this app may go online. A company says so in a file that only an administrator of the Mac can change, and then
@@ -26,5 +27,5 @@ export function block(on) { if (!on && company().blocked) throw new Error('Your 
 guard.online = online;
 allow.server = (url) => { const c = company(); if (c.problem) throw Object.assign(new Error(c.problem), { broken: true }); if (c.server && c.server !== url) throw Object.assign(new Error(`Your company only allows the team server ${c.server}.`), { broken: true }); };
 // What was already running with internet ends when it is blocked.
-let was = true; export function settle() { const now = online(); if (was && !now) { closeAll(); stopOnline(); cancelDownload(); } was = now; }
+let was = true; export function settle() { const now = online(); if (was && !now) { closeAll(); stopOnline(); closeOnline(); cancelDownload(); } was = now; }
 setInterval(settle, 2000).unref();

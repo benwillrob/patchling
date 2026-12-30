@@ -16,7 +16,7 @@ struct Overview: Decodable {
         struct Offer: Decodable, Identifiable { var id: String, name: String, note: String, sizeGB: Double, page: String, blocked: String }
         var picked: String, models: [Model], offers: [Offer]
     }
-    var vision: Vision
+    var vision: Vision, helpers: [HelperHere]
     var quicker: [Quicker], chip: String, memoryGB: Int, models: [Model], recommended: Pick?
 }
 
@@ -27,7 +27,7 @@ struct ModelsView: View {
     @State private var closing = false
     @State private var tab = ModelsTab.mine
     // Anything here changing means the list needs loading again.
-    private var changes: String { store.state.map { "\($0.settings.memoryCapGB)|\($0.model.id)|\($0.internet.blocked)|\($0.download.id ?? "")|\($0.trials.id)" } ?? "" }
+    private var changes: String { store.state.map { "\($0.settings.memoryCapGB)|\($0.model.id)|\($0.internet.blocked)|\($0.download.id ?? "")|\($0.trials.id)|\($0.trials.running)" } ?? "" }
 
     var body: some View {
         Group {
@@ -44,6 +44,8 @@ struct ModelsView: View {
                     tests(o)
                     group("Works on this Mac", ["good", "slow"], o)
                     vision(o.vision, alone: o.quicker.isEmpty)
+                    HelpersSection(here: o.helpers, blocked: store.state?.internet.blocked ?? false, busy: store.state?.trials.running ?? false, downloading: store.state?.download.id,
+                                   find: { let r: HelperOffers = try await store.call("find-helpers"); return r.helpers }, send: { await store.send($0, $1); await load() })
                     downloads(o)
                     group("Over your memory limit", ["big"], o)
                     group("Cannot run in Patchling Code", ["no"], o)

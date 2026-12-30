@@ -31,6 +31,7 @@ export function quicker(judged, installed, { maxGB, reference, disk = freeDisk()
       blocked: disk < m.bytes + SPARE ? `Needs ${Math.ceil((m.bytes + SPARE - disk) / 1e9)} GB more free disk space` : '' }));
 }
 
+export const arrived = { tell: () => {} }; // who wants to know that a model was downloaded, and its folder
 export const download = { id: null, name: '', done: 0, total: 0, problem: '' };
 let stop = null;
 export function cancelDownload() { stop?.abort(); }
@@ -70,19 +71,20 @@ export function fetchModel(m, token = '') {
   if (freeDisk() < m.bytes + SPARE) throw new Error('There is not enough free disk space for this model.');
   key = /^hf_[A-Za-z0-9]+$/.test(token) ? token : '';
   stop = new AbortController(); Object.assign(download, { id: m.id, name: m.name, done: 0, total: m.bytes, problem: '' });
-  return get(m, stop.signal).then(() => { download.id = null; }, (e) => { download.problem = stop.signal.aborted ? '' : e.message; download.id = null; }).finally(() => { stop = null; key = ''; });
+  return get(m, stop.signal).then(() => { m.after?.(); download.id = null; arrived.tell(dirOf(m), m); }, (e) => { download.problem = stop.signal.aborted ? '' : e.message; download.id = null; }).finally(() => { stop = null; key = ''; });
 }
 
+const dirOf = (m) => m.dir || path.join(MODELS_DIR, m.repo.split('/')[1]);
 async function get(m, signal) {
   const list = await fetch(`${HUB}/api/models/${m.repo}/revision/${m.rev}?blobs=true`, { signal, headers: auth() });
   if (!list.ok) throw new Error('Could not reach the model site. Check your connection.');
   const files = (await list.json()).siblings.filter((f) => (m.files ? m.files.includes(f.rfilename) : m.file ? f.rfilename === m.file : /^[\w.-]+\.(safetensors|json|jinja|txt|model)$/.test(f.rfilename)));
   if (!files.length) throw new Error('The model files were not found.');
-  const part = path.join(MODELS_DIR, `.${m.part || m.id}.part`), dir = m.dir || path.join(MODELS_DIR, m.repo.split('/')[1]);
+  const part = path.join(MODELS_DIR, `.${m.part || m.id}.part`), dir = dirOf(m);
   fs.mkdirSync(part, { recursive: true }); fs.mkdirSync(path.dirname(dir), { recursive: true });
   download.total = files.reduce((n, f) => n + (f.size || 0), 0);
   let before = 0;
-  for (const f of files) { await one(m, f, path.join(part, f.rfilename), before, signal); before += f.size || 0; download.done = before; }
+  for (const f of files) { fs.mkdirSync(path.dirname(path.join(part, f.rfilename)), { recursive: true }); await one(m, f, path.join(part, f.rfilename), before, signal); before += f.size || 0; download.done = before; }
   fs.rmSync(dir, { recursive: true, force: true }); fs.renameSync(part, dir);
 }
 

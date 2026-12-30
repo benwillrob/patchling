@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isTable, partsOf } from './ondisk.js';
 import { execFileSync } from 'node:child_process';
+import { helperFor } from './helpers.js';
 
 const GB = 1024 ** 3;
 export const tokensIn = (text) => Math.ceil((text || '').length / 3.2); // slightly high for code, on purpose
@@ -35,7 +36,7 @@ export function createPlanner({ weightsGB, capGB, maxTokens, overheadGB = OVERHE
 
 export function weightsGB(model) {
   try {
-    if (fs.statSync(model).isFile()) return partsOf(model).reduce((n, f) => n + (isTable(f) ? 0 : fs.statSync(f).size), 0) / GB;
+    if (fs.statSync(model).isFile()) return partsOf(model).reduce((n, f) => n + (isTable(f) ? 0 : fs.statSync(f).size), 0) / GB + (helperFor(model)?.GB || 0);
     return fs.readdirSync(model).filter((f) => f.endsWith('.safetensors')).reduce((n, f) => n + fs.statSync(path.join(model, f)).size, 0) / GB;
   } catch { return 5; }
 }

@@ -3,7 +3,9 @@ import path from 'node:path';
 import { HOME, settings } from '../config.js';
 import { chat, stats, unload } from '../model.js';
 import { freeGB } from '../memory.js';
-import { keep, speed } from '../bench.js';
+import { keep, speed, withHelper } from '../bench.js';
+import { measuredHelper } from '../helpers.js';
+import { stopSetup } from './setup.js';
 import { runIn } from '../sandbox.js';
 import { chats, testing, trial } from './chat.js';
 import { trySeeing } from './eyes.js';
@@ -23,13 +25,14 @@ export function startTrials(kind, models) {
   if (trials.running) throw new Error('A test is already running.');
   if ([...chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working or waiting for your answer. Finish or stop it first.');
   if (!models.length) throw new Error('There is no model to test that fits your memory limit.');
-  stop = new AbortController(); const { signal } = stop, had = stats.context, work = kind === 'vision' ? looking : coding; testing.on = true;
+  stop = new AbortController(); const { signal } = stop, had = stats.context, work = { vision: looking, helper: helping }[kind] || coding; testing.on = true;
   Object.assign(trials, { running: true, kind, id: '', name: '', index: 0, total: models.length, task: 'Getting ready', at: 0, of: 0, note: '' });
   return (async () => {
+    await stopSetup();
     for (const m of models) {
       Object.assign(trials, { id: m.id, name: m.name, index: trials.index + 1, task: 'Loading', at: 0, of: 0 }); unload(); stats.context = null; await pause(1500); // the memory of the last one has to come back first
       let r; try { if (freeGB() < m.needsGB) throw new Error('Not enough free memory just now. Close some apps and test it again.'); r = await work(m, signal); } catch (e) { if (signal.aborted) break; r = { problem: e.message }; }
-      if (signal.aborted) break; keep(keyOf(kind, m.id), r);
+      if (signal.aborted) break; if (kind === 'helper') measuredHelper(m.id, r); else keep(keyOf(kind, m.id), r);
     }
     trials.note = signal.aborted ? 'Stopped. Finished results were kept.' : '';
   })().finally(() => { unload(); stats.context = had; testing.on = false; stop = null; Object.assign(trials, { running: false, id: '', name: '', task: '' }); fs.rmSync(DIR, { recursive: true, force: true }); });
@@ -53,6 +56,8 @@ async function coding(m, signal) {
   });
   return { read: fast.read, write: fast.write, ...r, peakGB: Math.max(r.peakGB, fast.peakGB) };
 }
+// Whether a helper makes its model quicker on this Mac.
+const helping = (m, signal) => withHelper((messages, o = {}) => chat(messages, [], { signal, model: m.id, think: false, maxTokens: o.max || 1, temperature: 0 }), async (n, of, on) => { Object.assign(trials, { task: on ? 'With its helper' : 'Without its helper', at: n, of }); unload(); stats.context = null; await pause(1500); if (signal.aborted) throw new Error('stopped'); });
 // The check runs in the sandbox as well, because it runs code a model wrote.
 export async function passes(dir, task, signal) {
   fs.mkdirSync(DIR, { recursive: true }); const tmp = fs.mkdtempSync(path.join(DIR, 'check-')); fs.writeFileSync(path.join(tmp, 'check.mjs'), BEFORE + task.check);

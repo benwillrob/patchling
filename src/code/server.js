@@ -6,9 +6,10 @@ import os from 'node:os';
 import { settings, saveSettings, token, modelPath, maxMemoryGB } from '../config.js';
 import { stats, unload } from '../model.js';
 import { overview } from '../compat.js';
-import { weightsGB, smallestGB, comfortableGB, PER_TOKEN } from '../memory.js';
+import { freeGB, weightsGB, smallestGB, comfortableGB, PER_TOKEN } from '../memory.js';
 import { measured } from '../measured.js';
-import { download, startDownload, fetchModel, cancelDownload } from '../suggest.js';
+import { arrived, download, startDownload, fetchModel, cancelDownload, freeDisk, HUB, SPARE } from '../suggest.js';
+import { baseOf, chooseHelper, findHelper, mine, removeHelper } from '../helpers.js';
 import { browse, pick } from '../shop.js';
 import { awake, setAwake } from '../caffeine.js';
 import * as C from './chat.js';
@@ -24,6 +25,7 @@ import { may, there } from './hands.js';
 import { getEyes, pickEyes, vision } from './eyes.js';
 import { result } from '../bench.js';
 import { keyOf, startTrials, stopTrials, trials } from './trials.js';
+import { stopSetup } from './setup.js';
 
 const PORT = +process.env.PATCHLING_CODE_PORT || 4318;
 const same = (a) => { const x = Buffer.from(String(a || '')), y = Buffer.from(token); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -38,6 +40,19 @@ async function pausePatchling() {
   if (!r?.ok) throw new Error('Patchling did not answer. Pause it in its own window.');
 }
 const at = (gb) => room(modelPath(), gb);
+// Models on this Mac that a helper could be for, with what they need when it runs along.
+const owner = async (h) => (await helped()).find((m) => baseOf(m.id) === h.name.replace('Helper for ', ''));
+const helped = async () => (await overview({ usedGB: stats.memoryGB })).models.filter((m) => m.format === 'GGUF' && ['good', 'slow'].includes(m.fit)).map((m) => ({ ...m, needsGB: m.needsGB + (m.helperGB ? 0 : mine(m.id)?.GB || 0) }));
+// A model that was just downloaded is tried out right away when nothing else needs the memory. Otherwise that happens before its first chat.
+const free = () => { if (trials.running) throw new Error('Your models are being tested. Stop that first.'); if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); };
+const idle = () => !trials.running && ![...C.chats.values()].some((c) => c.live.busy);
+arrived.tell = async (dir, what) => {
+  try {
+    if (what?.after) { const m = await owner(what); if (m && idle()) startTrials('helper', [m]); return; } // a helper, which is measured right away
+    if (!idle()) return; const m = (await overview({ usedGB: stats.memoryGB })).models.find((x) => (x.id === dir || x.id.startsWith(dir + path.sep)) && ['good', 'slow'].includes(x.fit));
+    if (m && idle() && freeGB() + stats.memoryGB >= m.needsGB) await C.setUpNow(m.id);
+  } catch {} // it is tried again before its first chat
+};
 const api = {
   'GET state': () => ({
     model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '' },
@@ -68,9 +83,16 @@ const api = {
   'GET models': async () => { const [all, see] = await Promise.all([overview({ usedGB: stats.memoryGB }), vision()]); return { ...all, vision: { ...see, models: see.models.map((m) => ({ ...m, bench: result(keyOf('vision', m.id)) })) } }; },
   // Tests one model, or all of a kind that fit. It runs on in the background, and its state is part of the state above.
   'POST test-models': async (_, b) => {
+    await stopSetup();
     const kind = b.kind === 'vision' ? 'vision' : 'code', all = kind === 'vision' ? (await vision()).models.filter((m) => m.fits) : (await overview({ usedGB: stats.memoryGB })).models.filter((m) => ['good', 'slow'].includes(m.fit));
     startTrials(kind, b.id ? all.filter((m) => m.id === b.id) : all);
   },
+  // Helpers are looked for only when the person asks, because the names of the models go to Hugging Face.
+  'GET find-helpers': async () => { needOnline(); const all = await helped(), disk = freeDisk(), out = []; for (const m of all) if (!mine(m.id)) { const h = await findHelper(m.id, HUB); if (h) { const gb = m.needsGB + h.bytes / 1024 ** 3; out.push({ model: m.id, id: h.id, name: m.name, by: h.by, sizeGB: h.bytes / 1e9, page: `https://huggingface.co/${h.repo}`, blocked: gb > maxMemoryGB ? 'Together they need more memory than this Mac can give' : gb > settings.memoryCapGB ? `Set your memory limit to ${Math.ceil(gb * 2) / 2} GB first` : disk < h.bytes + SPARE ? 'Not enough free disk space' : '' }); } } return { helpers: out }; },
+  'POST get-helper': async (_, b) => { needOnline(); const m = (await helped()).find((x) => x.id === b.model), h = m && await findHelper(m.id, HUB); if (!h) throw new Error('There is no helper for that model.'); fetchModel(h); },
+  'POST use-helper': (_, b) => { free(); chooseHelper(String(b.model), !!b.on); unload(); },
+  'POST remove-helper': (_, b) => { free(); unload(); removeHelper(String(b.model)); },
+  'POST test-helper': async (_, b) => { startTrials('helper', (await helped()).filter((m) => m.id === b.model && mine(m.id))); },
   'POST stop-test': () => stopTrials(),
   // The model that looks at pictures. Nothing is picked until the person does it.
   'POST use-eyes': (_, b) => pickEyes(String(b.id || '')),
@@ -92,7 +114,7 @@ const api = {
   'POST use-server': () => pickRemote(),
   'POST leave-server': () => leave(),
   'POST block-internet': (_, b) => block(!!b.on),
-  'POST free': () => { if (trials.running) throw new Error('Your models are being tested. Stop that first.'); if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); unload(); },
+  'POST free': () => { free(); unload(); },
   // Whether macOS lets the helper use other apps. Asking shows the window of macOS that leads to the right setting.
   'GET hands': async () => ({ there: there(), may: await may() }),
   'POST ask-hands': async () => { await may(true); },

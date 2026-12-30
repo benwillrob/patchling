@@ -1,10 +1,10 @@
-import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import zlib from 'node:zlib';
 import { clip } from '../tools.js';
 import { needOnline } from './policy.js';
+import { resolve } from './way.js';
 
 // Reads public web pages as text. Never anything on this Mac or the home network: a page could send the model there.
 const block = new net.BlockList();
@@ -18,8 +18,7 @@ export function checkUrl(u) {
 }
 async function get(url, signal, hops = 0) {
   needOnline();
-  const host = url.hostname.replace(/^\[|\]$/g, ''), found = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await dns.lookup(host, { all: true }).catch(() => { throw new Error(`${host} was not found. Is this Mac online?`); });
-  if (!found.length || found.some((x) => isPrivate(x.address))) throw new Error('That address is on this Mac or your own network, which it may not open.');
+  const host = url.hostname.replace(/^\[|\]$/g, ''), ip = await resolve(host), found = [{ address: ip, family: net.isIP(ip) }];
   const r = await new Promise((ok, no) => {
     // Connects to the very address that was checked.
     const q = (url.protocol === 'https:' ? https : http).get(url, { signal, timeout: 20000, headers: { 'user-agent': 'Mozilla/5.0 (compatible; PatchlingCode/1.0)', accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.5', 'accept-encoding': 'identity' }, lookup: (_, o, cb) => (o.all ? cb(null, [found[0]]) : cb(null, found[0].address, found[0].family)) }, ok);

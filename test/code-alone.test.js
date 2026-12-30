@@ -47,3 +47,10 @@ test('what a project wants to run outside the sandbox stays off, without a quest
   plan({ say: 'hi' }); assert.deepEqual(await talk(c, 'hello'), []); plan({ say: 'hi' }); await talk(c, 'again');
   assert.ok(!fs.existsSync(path.join(p.dir, 'hooked.txt'))); assert.equal(c.items.filter((i) => /stay off/.test(i.text || '')).length, 1);
 });
+test('working alone there is no limit to the steps, but going round in circles ends it', async () => {
+  const p = project('long'), many = Array.from({ length: 45 }, (_, i) => ({ calls: [['write_file', { path: `n${i}.txt`, content: `${i}` }]] })), stopped = (c) => c.items.filter((i) => i.kind === 'note').map((i) => i.text).join();
+  const c = C.create(p.dir, 'auto'); plan(...many, { say: 'All made.' }); await talk(c, 'make many'); assert.ok(fs.existsSync(path.join(p.dir, 'n44.txt'))); assert.equal(c.items.at(-1).text, 'All made.');
+  const e = C.create(p.dir, 'edits'); plan(...many.map((_, i) => ({ calls: [['write_file', { path: `m${i}.txt`, content: 'x' }]] }))); await talk(e, 'make many'); assert.match(stopped(e), /stopped after 30 steps/);
+  const bad = C.create(p.dir, 'auto'); plan(...Array.from({ length: 40 }, (_, i) => ({ calls: [['read_file', { path: `none${i}.txt` }]] }))); await talk(bad, 'go'); assert.match(stopped(bad), /25 steps in a row went wrong/);
+  const round = C.create(project('round', { 'a.txt': 'one\n' }).dir, 'auto'), turn = (a, b) => ({ calls: [['edit_file', { path: 'a.txt', old_text: a, new_text: b }]] }); plan(...Array.from({ length: 30 }, (_, i) => (i % 2 ? turn('two', 'one') : turn('one', 'two')))); await talk(round, 'go'); assert.match(stopped(round), /kept making the same change/);
+});

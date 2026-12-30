@@ -9,6 +9,7 @@ import { clip } from '../tools.js';
 import { budget } from './room.js';
 import { inspect, isRemote, join, leave } from '../remote.js';
 import { block, online, state } from './policy.js';
+import { forget } from './setup.js';
 import { agents, commands, fill, instructions, memoryFile, noted, skills } from './extras.js';
 import { closeAll, connect } from './mcp.js';
 import { CUSTOM, custom, editCustom, trust } from './custom.js';
@@ -53,6 +54,9 @@ export const BUILT = {
   model: { note: 'Show the models, or use another one', hint: '[name]', run: async (c, a) => {
     const all = (await overview({ limitGB: settings.memoryCapGB })).models.filter((m) => ['good', 'slow'].includes(m.fit)); if (!a) return note(c, all.map((m) => `${m.id === modelPath() ? '✓' : ' '} ${m.name}  ${m.reason}`).join('\n') || 'No model fits your memory limit.');
     const hit = all.filter((m) => m.name.toLowerCase().includes(a.toLowerCase())); if (hit.length !== 1) throw new Error(hit.length ? `More than one fits: ${hit.map((m) => m.name).join(', ')}.` : `No model that fits is called ${a}.`); saveSettings({ model: hit[0].id, modelName: hit[0].name }); note(c, `Now using ${hit[0].name}.`);
+  } },
+  setup: { note: 'Try out the model again, to find out how it works best', run: async (c) => {
+    const id = modelPath(); if (isRemote(id)) throw new Error('A model on a server is tried out when you add the server.'); if (!id) throw new Error('No model is chosen. Pick one in Models.'); forget(id); note(c, 'It will be tried out before your next message.');
   } },
   server: { note: 'Use a model on your team\'s own server', hint: '[<address> <key> [model] | off]', run: async (c, a) => {
     const now = isRemote(modelPath()), [url, key = '', want = ''] = a.split(/\s+/);

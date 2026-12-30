@@ -12,6 +12,8 @@ import { settings, modelPath, HOME } from './config.js';
 import { take, give, taken } from './turns.js';
 import { cannotLoad, whyNot } from './broken.js';
 import { isRemote, remoteChat } from './remote.js';
+import { gatherer, tidy } from './labels.js';
+import { forced, helperFor } from './helpers.js';
 
 let stopReason = '', loaded = '', proc = null, port = 0, ready = null, idleTimer = null, busy = 0;
 export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
@@ -46,6 +48,7 @@ function templateOf(model) {
   try { const t = JSON.parse(fs.readFileSync(path.join(model, 'tokenizer_config.json'), 'utf8')).chat_template; return typeof t === 'string' ? t : ''; } catch { return ''; }
 }
 
+const alone = new Set(); // models whose helper did not load, so they run without it
 // Patchling Code works out itself how long a conversation fits, because a chat needs all the room there is.
 export const app = { name: 'Patchling', room: null, eyes: null };
 const roomFor = (model) => app.room?.(model) || 0;
@@ -77,8 +80,9 @@ main()`;
   const eyes = app.eyes?.(model); // what it needs to read pictures
   const template = gguf ? '' : switchable(templateOf(model));
   sameText = !!template && keepsThinking(template);
+  const helper = gguf && (forced.to || !alone.has(model)) ? helperFor(model) : null;
   const p = gguf ? spawn('/usr/bin/nice', ['-n', '10', 'llama-server', '-m', model, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-webui', '--jinja',
-    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', ...(diskArgs(model) || ['-lm', 'none']), ...(eyes || ['--no-mmproj']), '-lv', '4'], { stdio: ['ignore', log, log] })
+    '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', ...(diskArgs(model, !!helper) || ['-lm', 'none']), ...(eyes || ['--no-mmproj']), '-lv', '4', ...(helper?.args || [])], { stdio: ['ignore', log, log] })
     : spawn('/usr/bin/nice', ['-n', '10', interpreter(), '-c', boot, '--model', model, '--host', '127.0.0.1', '--port', String(port),
     '--allowed-origins', 'http://127.0.0.1', '--prompt-cache-size', '6', '--prompt-cache-bytes', '900000000', '--prefill-step-size', '256', ...(template ? ['--chat-template', template] : [])],
   { stdio: ['ignore', log, log], env: { ...process.env, HF_HUB_OFFLINE: '1' } });
@@ -89,6 +93,8 @@ main()`;
   p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; give(); } });
   watch(p); watchUsage(p);
   for (let i = 0; i < 240; i++) {
+    // It ended by itself, not because someone stopped it: the helper may be to blame, so try once without.
+    if (proc !== p && helper && !proc && (p.exitCode !== null || (p.signalCode && p.signalCode !== 'SIGKILL'))) { if (forced.to) throw new Error('Its helper does not work with it here'); alone.add(model); return start(model); }
     if (proc !== p) throw new Error('The model stopped while loading. See ' + path.join(HOME, 'model.log'));
     if (await fetch(`http://127.0.0.1:${port}${gguf ? '/health' : '/v1/models'}`).then((r) => r.ok, () => false)) {
       stats.state = 'ready'; stats.onGPU = 100;
@@ -134,7 +140,7 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
   if (isRemote(model)) {
     const t = awakeMs(), r = await remoteChat(messages, tools, { signal, maxTokens, think, model, onDelta, choice, temperature, seed }, gather), usage = r.usage || { prompt_tokens: 0, completion_tokens: 0 }, seconds = (awakeMs() - t) / 1000;
     stats.tokensPerSecond = Math.round((usage.completion_tokens / Math.max(0.5, seconds)) * 10) / 10;
-    return { message: r.choices[0].message, finish: r.choices[0].finish_reason, usage, seconds, peakGB: 0 };
+    return { message: tidy(r.choices[0].message), finish: r.choices[0].finish_reason, usage, seconds, peakGB: 0 };
   }
   clearTimeout(idleTimer); busy++;
   try {
@@ -150,7 +156,7 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
     const send = () => post({ messages: sameText ? asSeen(messages) : messages, tools, ...(choice && { tool_choice: choice }), max_tokens: maxTokens, temperature, seed, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, ...effort(model, think), ...(sameText && { preserve_thinking: true }) } }, signal, onDelta);
     const r = await send().catch((e) => { if (picky.has(model) || signal?.aborted || !/reasoning.?effort/i.test(e.message)) throw e; picky.add(model); return send(); });
     stats.tokensPerSecond = Math.round((r.usage.completion_tokens / Math.max(0.5, (awakeMs() - t) / 1000)) * 10) / 10;
-    return { message: r.choices[0].message, finish: r.choices[0].finish_reason, usage: r.usage, seconds: (awakeMs() - t) / 1000, peakGB: Math.max(stepPeak, stats.memoryGB) };
+    return { message: tidy(r.choices[0].message), finish: r.choices[0].finish_reason, usage: r.usage, seconds: (awakeMs() - t) / 1000, peakGB: Math.max(stepPeak, stats.memoryGB) };
   } catch (e) {
     // llama.cpp stops writing as soon as a streamed answer is hung up on, so it can stay loaded.
     if (signal?.aborted && onDelta && proc && stats.state === 'working' && /\.gguf$|\/blobs\//.test(model)) throw new Error('stopped');
@@ -194,7 +200,7 @@ process.on('exit', () => proc?.kill('SIGKILL'));
 
 // Puts a streamed answer together again, and passes each new bit on as it arrives.
 export async function gather(res, onDelta) {
-  const m = { role: 'assistant', content: '' }, calls = []; let rest = '', finish = null, usage = null;
+  const m = { role: 'assistant', content: '' }, calls = [], sorted = gatherer((d) => onDelta(d)); let rest = '', finish = null, usage = null;
   const line = (l) => {
     if (!l.startsWith('data:')) return; const text = l.slice(5).trim(); if (!text || text === '[DONE]') return;
     const j = JSON.parse(text); if (j.error) throw new Error('Model error: ' + String(j.error.message || JSON.stringify(j.error)).slice(0, 300));
@@ -202,7 +208,7 @@ export async function gather(res, onDelta) {
     const c = j.choices?.[0]; if (!c) return; if (c.finish_reason) finish = c.finish_reason;
     const d = c.delta || {}, thought = d.reasoning_content ?? d.reasoning;
     if (thought) { m.reasoning_content = (m.reasoning_content || '') + thought; onDelta({ thought }); }
-    if (d.content) { m.content += d.content; onDelta({ text: d.content }); }
+    if (d.content) sorted.push(d.content);
     for (const t of d.tool_calls || []) {
       const at = t.index ?? calls.length, k = (calls[at] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
       if (t.id) k.id = t.id; if (t.function?.name) k.function.name += t.function.name; if (t.function?.arguments) k.function.arguments += t.function.arguments;
@@ -213,6 +219,7 @@ export async function gather(res, onDelta) {
   for await (const d of res) { rest += d; const ls = rest.split('\n'); rest = ls.pop(); ls.forEach(line); }
   if (rest) line(rest);
   if (!finish) throw new Error('The model stopped in the middle of its answer.');
-  const real = calls.filter(Boolean); if (real.length) m.tool_calls = real.map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
+  const said = sorted.end(); m.content = said.content; if (said.thought) m.reasoning_content = [m.reasoning_content, said.thought].filter(Boolean).join('\n\n');
+  const own = calls.filter(Boolean), real = own.length ? own : said.calls; if (real.length) m.tool_calls = real.map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
   return { choices: [{ message: m, finish_reason: finish }], usage: usage || { prompt_tokens: 0, completion_tokens: 0 } };
 }

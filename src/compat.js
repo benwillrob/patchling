@@ -8,6 +8,7 @@ import { measured } from './measured.js';
 import { installed } from './models.js';
 import { tableOf } from './ondisk.js';
 import { CATALOG, quicker } from './suggest.js';
+import { helperFor, helpersHere } from './helpers.js';
 import { result } from './bench.js';
 import { broken } from './broken.js';
 
@@ -109,7 +110,7 @@ export function judge(m, f, { limitGB, contextTokens, runner, real, overheadGB, 
   if (f.unreadable) return { fit: 'no', reason: 'mlx-lm cannot read its tool calls. A GGUF version may work' };
   if (f.context && f.context < contextTokens + 5000) return { fit: 'no', reason: 'Its memory for a conversation is too short' };
   const speed = real?.write || writeSpeed(m.sizeGB * 1024 ** 3, f.experts, f.used) * factor, minutes = minutesPerFix(speed, real?.read);
-  const needsGB = smallestGB(m.sizeGB, overheadGB), out = { speed, minutes, measured: !!real, needsGB, comfortGB: Math.max(needsGB, comfortableGB(m.sizeGB, overheadGB)) };
+  const size = m.sizeGB + (m.helperGB || 0), needsGB = smallestGB(size, overheadGB), out = { speed, minutes, measured: !!real, needsGB, comfortGB: Math.max(needsGB, comfortableGB(size, overheadGB)) };
   if (needsGB > limitGB) return { ...out, fit: 'big', reason: `Needs at least ${needsGB} GB, over your ${limitGB} GB limit` };
   if (minutes > 15) return { ...out, fit: 'slow', reason: 'Would run, but slowly' };
   return { ...out, fit: 'good', reason: 'Good fit' };
@@ -135,6 +136,7 @@ export function recommend(models, { politeGB, maxGB, freeGB = Infinity, totalGB 
 export async function overview({ usedGB = 0, limitGB = settings.memoryCapGB } = {}) {
   const runner = runners(), rank = { good: 0, slow: 1, big: 2, no: 3 };
   const found = (await installed()).map((m) => {
+    m.helperGB = helperFor(m.id)?.GB || 0;
     let f = {}; if (!m.problem) try { f = facts(m); } catch { m.problem = 'The model file could not be read'; }
     m.problem ||= broken(m.id);
     // Figures from real fixes come first, then the benchmark, then an estimate.
@@ -149,5 +151,5 @@ export async function overview({ usedGB = 0, limitGB = settings.memoryCapGB } = 
   // The quickest model already here, when it clearly beats the recommended one.
   const quick = models.filter((m) => m.speed && m.needsGB <= maxMemoryGB && reference && m.speed >= reference.speed * 1.4).sort((a, b) => b.speed - a.speed)[0];
   const judged = CATALOG.map((m) => ({ ...m, ...judge(m, { arch: m.arch, experts: m.experts, used: m.used, tools: true }, { limitGB, contextTokens: 0, runner, factor }) }));
-  return { quick: quick ? { id: quick.id, name: quick.name, memoryGB: Math.min(maxMemoryGB, quick.comfortGB), minutes: quick.minutes } : null, quicker: quicker(judged, models, { maxGB: maxMemoryGB, reference }), chip: os.cpus()[0].model, memoryGB: totalGB, models, recommended: pick };
+  return { quick: quick ? { id: quick.id, name: quick.name, memoryGB: Math.min(maxMemoryGB, quick.comfortGB), minutes: quick.minutes } : null, quicker: quicker(judged, models, { maxGB: maxMemoryGB, reference }), helpers: helpersHere(models), chip: os.cpus()[0].model, memoryGB: totalGB, models, recommended: pick };
 }
