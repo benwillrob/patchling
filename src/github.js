@@ -44,8 +44,8 @@ export async function me() {
   return person;
 }
 export async function repoInfo(repo) {
-  const r = JSON.parse(await gh(['repo', 'view', repo, '--json', 'viewerPermission,diskUsage,isArchived']));
-  return { canPush: ['ADMIN', 'MAINTAIN', 'WRITE'].includes(r.viewerPermission), sizeMB: (r.diskUsage || 0) / 1024, archived: !!r.isArchived };
+  const r = JSON.parse(await gh(['repo', 'view', repo, '--json', 'viewerPermission,diskUsage,isArchived,visibility']));
+  return { canPush: ['ADMIN', 'MAINTAIN', 'WRITE'].includes(r.viewerPermission), sizeMB: (r.diskUsage || 0) / 1024, archived: !!r.isArchived, open: /^public$/i.test(r.visibility || '') };
 }
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 // A random open issue: from one repository, from the person's own, or from a public project that

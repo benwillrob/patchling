@@ -12,7 +12,7 @@ export const ASK_NOTES = `This working session is full, so you will carry on in 
 export const DEFERRED = 'Not run yet: there is no room left in this session. It will run first in the next one.';
 
 // Roughly how much each tool can return, in tokens. Things that do not fit wait for their own cycle.
-const WANT = { show_code: 2000, read_file: 1800, run: 1500, search: 900, list_files: 700 };
+const WANT = { show_code: 2000, read_file: 1800, run: 1500, search: 900, list_files: 700, browser: 1500, web_search: 900, web_fetch: 2000 };
 export const fits = (name, room, fresh) => fresh || room >= (WANT[name] || 150);
 
 export function createCaseFile(dir) {

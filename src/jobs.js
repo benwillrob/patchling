@@ -14,6 +14,7 @@ import { exec } from './exec.js';
 import { clip } from './tools.js';
 import * as library from './library.js';
 import { TEST } from './locate.js';
+import { absent, createAids, inWords } from './aids.js';
 import { bench } from './bench.js';
 import { prBody, holdReason, blockReason, quiet, refusesAI, RULES } from './report.js';
 
@@ -168,7 +169,7 @@ async function work(j, before = []) {
   fs.writeFileSync(path.join(dir, 'package.json'), '{"private":true}\n');
   log('note', `Getting ${j.repo} and issue #${j.number}`);
   const issue = await github.getIssue(j.repo, j.number, signal);
-  j.foreign = !(await github.repoInfo(j.repo)).canPush;
+  const info = await github.repoInfo(j.repo); j.foreign = !info.canPush;
   Object.assign(j, { title: issue.title, url: issue.url, base: await github.clone(j.repo, repo, signal) });
 
   j.noAI = refusesAI(rulesOf(repo));
@@ -190,6 +191,7 @@ async function work(j, before = []) {
   for (const [n, setup] of setups.entries()) {
     log('tool', `setup: ${setup}`);
     const r = await runSandboxed(dir, setup, { timeout: 900000, network: true, signal }), minor = conf.setup === undefined && found.minors?.[n], said = r.code && minor ? pipSaid(r.out, minor) : null;
+    signal.throwIfAborted(); // stopped by the person, which says nothing about the project
     // Too new a Python for one of its packages: go straight to one that is not, or say which one is missing.
     if (said?.newest) {
       const next = found.older(said.newest); setups.length = found.minors.length = n + 1;
@@ -216,13 +218,17 @@ async function work(j, before = []) {
     if (known0.has(command)) return known0.get(command);
     log('tool', `check: ${command}`); const t0 = Date.now();
     let r = await runSandboxed(dir, command, { timeout, signal }), used = command;
-    const more = r.code && conf.setup === undefined && conf.test === undefined ? found.extras(r.out) : '';
+    signal.throwIfAborted(); const more = r.code && conf.setup === undefined && conf.test === undefined ? found.extras(r.out) : '';
     if (more) { log('tool', `setup: ${more}`); await runSandboxed(dir, more, { timeout: 900000, network: true, signal }); await tidy(); r = await runSandboxed(dir, command, { timeout, signal }); }
+    // A package the project uses without listing it. One is reported at a time, so this goes round a few times.
+    const got = new Set(); for (let c; r.code && !r.timedOut && got.size < 4 && conf.setup === undefined && conf.test === undefined && (c = absent(r.out, repo)) && !got.has(c);) {
+      got.add(c); log('tool', `setup: ${c}`); const i = await runSandboxed(dir, c, { timeout: 300000, network: true, signal }); await tidy(); if (i.code) { log('note', 'That package could not be installed.'); break; } r = await runSandboxed(dir, command, { timeout, signal });
+    }
     for (const other of j.check === 'build' && conf.test === undefined && r.code ? found.others : []) {
       const o = await runSandboxed(dir, other, { timeout, signal }); if (o.code) continue;
       log('note', `"${command}" does not work here, so "${other}" is the check.`); used = other; r = o; break;
     }
-    const state = r.code === 0 ? 'passed' : 'failed';
+    signal.throwIfAborted(); const state = r.code === 0 ? 'passed' : 'failed';
     log(r.code ? 'error' : 'result', `${what} before any change: ${state}${r.timedOut ? ', they take too long' : ''} (${Math.max(1, Math.round((Date.now() - t0) / 1000))} s)${r.code ? '\n' + clip(r.out, 1500) : ''}`);
     if (r.code === 127 || r.timedOut) used = '';
     if (j.check === 'build' && await tidy()) { used = ''; log('note', 'Building changes files that belong to the project, so the build is not used as a check.'); }
@@ -249,7 +255,9 @@ async function work(j, before = []) {
   await refreshHistory(); // merged fixes since last time become lessons
   const known = await library.lookup(issue).catch(() => '');
   if (known) log('note', 'Similar problems solved before:\n' + known);
-  const res = await solve({ dir, issue, files, project: aboutProject(repo), anyway: !!j.anyway, known, testCommand, testsFor, before: before0, commandFor: (list) => commandFor(repo, list, testCommand), check: j.check, proves, stage,
+  issue.body = (issue.body || '') + await inWords(`${issue.body || ''}\n${issue.comments || ''}`, { repo, tmp: path.join(dir, 'tmp'), signal, log, gate });
+  const aids = createAids({ repo, tmp: path.join(dir, 'tmp'), files, issue, open: info.open, signal, log }); let res;
+  try { await aids.first(); res = await solve({ dir, issue, aids, files, project: aboutProject(repo), anyway: !!j.anyway, known, testCommand, testsFor, before: before0, commandFor: (list) => commandFor(repo, list, testCommand), check: j.check, proves, stage,
     reset: async () => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); },
     save: async () => { await changed(); return (await github.git(repo, ['write-tree'])).trim(); },
     // Puts an earlier change on top of what is there now. False when the two touch the same lines.
@@ -259,7 +267,7 @@ async function work(j, before = []) {
     },
     restore: async (tree) => { await github.git(repo, ['reset', '-q', '--hard', 'HEAD']); await github.git(repo, ['clean', '-fdq']); await github.git(repo, ['read-tree', '--reset', '-u', tree]); },
     diff: async () => { await changed(); return github.git(repo, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color']); },
-    signal, log, gate, paused: () => worker.paused, changed, warn: (cmd) => { j.warning = `The model tried to reach private files, probably because the issue text told it to. It was blocked. Command: ${cmd.slice(0, 200)}`; save(j); } });
+    signal, log, gate, paused: () => worker.paused, changed, warn: (cmd) => { j.warning = `The model tried to reach private files, probably because the issue text told it to. It was blocked. Command: ${cmd.slice(0, 200)}`; save(j); } }); } finally { aids.end(); }
   const names = await changed();
   Object.assign(j, { prTitle: res.title, problem: res.problem, changes: res.changes, summary: res.summary, tests: res.tests, confirmed: res.confirmed || '', testCommand: res.command || testCommand, baseline: res.baseline || '', whole: res.whole || '', files: names.split('\n').filter(Boolean), finished: Date.now() });
   if (!res.fixed) { j.status = 'gave_up'; j.outOfScope = !!res.outOfScope; save(j); fs.rmSync(dir, { recursive: true, force: true }); return; }

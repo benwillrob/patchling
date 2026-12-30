@@ -180,6 +180,10 @@ Issue text can come from anyone, so the model is not trusted:
 
 - Commands run in a macOS sandbox: no network, no access to your home folder, writes only inside that job's folder.
 - The setup command (such as `npm ci`) does get network access, in the same sandbox, before the model starts.
+- When the project's own code needs a package it does not list, that is installed in the same way. A Python that is too new for the project's packages is swapped for an older one that is on the Mac.
+- With Google Chrome installed, a fix can open the project's own web pages. That browser has an empty profile and no internet, and reaches nothing on the Mac but those files. A change that brings new errors to the main page is not accepted.
+- Pictures in an issue are downloaded from GitHub only, without your sign-in, and read by the vision model you picked in Patchling Code.
+- For public projects the model can search the web and read pages that the search or the issue named. For private projects it cannot, so no code can leave in an address.
 - The model cannot write to `.git`, and never sees your GitHub login.
 - Nothing is pushed until you press **Open Draft PR**, unless you turn on automatic pull requests in Settings. Even then Patchling waits for you if tests did not pass, GitHub automation was changed, or the model tried to reach private files. It only opens drafts and never merges.
 - Each pull request says what was wrong, what changed and how it was checked. The file list and test result come from Patchling, not the model.

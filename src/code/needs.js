@@ -66,7 +66,7 @@ export const plainInstall = (cmd) => !/[;|`$<>\n\\]|:\/\/|git[+@]|--?(?:index|re
 export const installs = (cmd, repo) => (PIP.test(cmd) && !venv(repo) && !/\bvenv\b/.test(cmd) ? `${VENV} && ${cmd}` : cmd);
 
 // Import names that differ from the name of their package.
-const NAMES = { cv2: 'opencv-python', PIL: 'pillow', yaml: 'pyyaml', sklearn: 'scikit-learn', bs4: 'beautifulsoup4', dotenv: 'python-dotenv', dateutil: 'python-dateutil', serial: 'pyserial', jwt: 'pyjwt', docx: 'python-docx', attr: 'attrs', Crypto: 'pycryptodome' };
+export const NAMES = { cv2: 'opencv-python', PIL: 'pillow', yaml: 'pyyaml', sklearn: 'scikit-learn', bs4: 'beautifulsoup4', dotenv: 'python-dotenv', dateutil: 'python-dateutil', serial: 'pyserial', jwt: 'pyjwt', docx: 'python-docx', attr: 'attrs', Crypto: 'pycryptodome' };
 // Reads in what a command printed that something was not there, and says what to do about it.
 export async function lacking(out, repo, tmp, signal) {
   const node = out.match(/Cannot find (?:module|package) ['"]([^'"]+)['"]/)?.[1], py = out.match(/(?:No module named|standard library module) ['"]?([\w.]+)/)?.[1]?.split('.')[0], tool = out.match(/(?:^|\s)([\w.+-]+): (?:command )?not found\s*$/m)?.[1];
