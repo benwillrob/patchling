@@ -20,7 +20,7 @@ import { ask, doing, helper, label, permit, put, seenBy, size, tmpOf, touch } fr
 const fn = (name, description, properties, required) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
 const str = (description) => ({ type: 'string', description });
 export const MORE = [
-  fn('todo', 'Show the person your to-do list. Send the whole list each time.', { items: { type: 'array', items: { type: 'object', properties: { text: str('Step'), status: { type: 'string', enum: ['todo', 'doing', 'done'] } }, required: ['text', 'status'] } } }, ['items']),
+  fn('todo', 'Show the person your to-do list, and tick off its steps. Send items once to make the list. After that, only send done, as soon as a step is finished.', { done: { type: 'array', items: { type: 'integer' }, description: 'Numbers of the steps that are finished now, such as [1]' }, items: { type: 'array', items: { type: 'object', properties: { text: str('Step'), status: { type: 'string', enum: ['todo', 'doing', 'done'] } }, required: ['text', 'status'] } } }, []),
   fn('ask_person', 'Ask the person one question, only when you cannot go on without their choice.', { question: str('Question'), options: { type: 'array', items: { type: 'string' }, description: 'Up to 4 short answers to pick from' } }, ['question']),
   fn('agent', 'Give a helper one task, such as a broad search. It works in its own chat and comes back with a report, which keeps this chat short.', { task: str('The task, with all it needs to know'), agent: str('Name of a special helper, if one fits') }, ['task']),
   fn('web_search', 'Search the web.', { query: str('Words') }, ['query']),
@@ -43,13 +43,16 @@ export const seeing = () => { const see = eyes(), web = canOpen(); return !see &
   picture: str(see ? `The id of a program whose window is open, such as b1, a picture file of the project${web ? ', a web page, browser for what your browser shows now' : ''}, or the name of an app` : 'The page'), question: str('What you want to know') }, see ? ['picture', 'question'] : ['picture']); };
 const room = (c, most = 9000) => Math.max(1500, Math.min(most, (budget(modelPath()) - size(c) - 1500) * 3));
 const mode = (c) => (c.parent || c).mode;
+export const listOf = (c) => (c.todos || []).map((x, i) => `${i + 1}. ${x.text} (${{ done: 'done', doing: 'doing now', todo: 'to do' }[x.status]})`).join('\n');
 
 export const more = {
   todo(c, a) {
-    let list = a.items; if (typeof list === 'string') try { list = JSON.parse(list); } catch {} if (!Array.isArray(list)) throw new Error('items has to be a list.');
-    const is = (s) => (/^(done|completed?|finished)$/i.test(s) ? 'done' : /^(doing|in[_ -]?progress|current)$/i.test(s) ? 'doing' : 'todo'), to = c.parent || c;
+    const to = c.parent || c, ticks = String(a.done ?? '').match(/\d+/g)?.map(Number) || []; to.live.unticked = 0;
+    let list = a.items; if (typeof list === 'string') try { list = JSON.parse(list); } catch {} if (!Array.isArray(list) && ticks.length && to.todos?.length) list = to.todos; if (!Array.isArray(list)) throw new Error('Give items, a list of steps, or done, the numbers of finished steps.');
+    const is = (s) => (/^(done|completed?|finished)$/i.test(s) ? 'done' : /^(doing|in[_ -]?progress|current)$/i.test(s) ? 'doing' : 'todo');
     to.todos = list.map((x) => (typeof x === 'string' ? { text: x, status: 'todo' } : { text: String(x?.text ?? x?.content ?? ''), status: is(String(x?.status)) })).filter((x) => x.text).slice(0, 20).map((x) => ({ ...x, text: x.text.slice(0, 160) }));
-    doing(c, to.todos.find((x) => x.status === 'doing')?.text || 'Thinking'); const left = to.todos.filter((x) => x.status !== 'done').length; return { text: left ? `Saved. ${left} left to do.` : 'Saved. All done.' };
+    for (const n of ticks) if (to.todos[n - 1]) to.todos[n - 1].status = 'done'; if (ticks.length && !to.todos.some((x) => x.status === 'doing')) { const next = to.todos.find((x) => x.status === 'todo'); if (next) next.status = 'doing'; }
+    doing(c, to.todos.find((x) => x.status === 'doing')?.text || 'Thinking'); const left = to.todos.filter((x) => x.status !== 'done').length; return { text: left ? `Saved.\n${listOf(to)}` : 'Saved. All done.' };
   },
   async ask_person(c, a) {
     if (!a.question) throw new Error('question is required.'); let o = a.options; if (typeof o === 'string') try { o = JSON.parse(o); } catch { o = [o]; } o = (Array.isArray(o) ? o : []).map((x) => String(x?.label ?? x)).filter(Boolean).slice(0, 4);

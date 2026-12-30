@@ -18,6 +18,7 @@ http.createServer((q, r) => { let s = ''; q.on('data', (d) => s += d).on('end', 
   if (q.url !== '/v1/chat/completions') return r.end('{}');
   const plan = JSON.parse(fs.readFileSync(__dirname + '/plan.json', 'utf8'));
   const level = (JSON.parse(s).chat_template_kwargs || {}).reasoning_effort; if (fs.existsSync(__dirname + '/picky') && level && level !== 'low') { r.statusCode = 500; return r.end('{"error":{"message":"Unexpected reasoning effort ' + level + '"}}'); }
+  for (const m of JSON.parse(s).messages) for (const k of m.tool_calls || []) try { JSON.parse(k.function.arguments); } catch { r.statusCode = 500; return r.end('{"error":{"code":500,"message":"Failed to parse tool call arguments as JSON"}}'); } // as llama.cpp does
   // Most tests are not about trying changed code. When reminded of it, the model repeats itself there, and that is not written down.
   const again = /have not tried it since/.test(JSON.parse(s).messages.at(-1).content) && !(plan[0] || {}).tried, a = again ? { say: global.last } : plan.shift() || { say: 'Nothing left to say.' }; global.last = a.say;
   if (!again) { fs.writeFileSync(__dirname + '/plan.json', JSON.stringify(plan)); fs.appendFileSync(__dirname + '/asked.log', s + '\\n'); }
