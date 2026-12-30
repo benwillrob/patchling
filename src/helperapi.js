@@ -23,7 +23,7 @@ export function helperApi({ need = () => {}, free, test }) {
         return { helpers: out };
       },
       'POST get-helper': async (_, b) => { need(); const m = (await all()).find((x) => x.id === b.model), h = m && await findHelper(m.id, HUB); if (!h) throw new Error('There is no helper for that model.'); fetchModel(h, String(b.token || '')); },
-      'POST use-helper': (_, b) => { free(); chooseHelper(String(b.model), !!b.on); unload(); },
+      'POST use-helper': (_, b) => { chooseHelper(String(b.model), !!b.on); try { free(); } catch { return; } unload(); }, // a model at work keeps going, and changes the next time it loads
       'POST remove-helper': (_, b) => { free(); unload(); removeHelper(String(b.model)); },
       'POST test-helper': async (_, b) => { free(); const m = (await all()).find((x) => x.id === b.model && mine(x.id)); if (!m) throw new Error('That helper cannot be measured now.'); await test(m); },
     },

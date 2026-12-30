@@ -27,7 +27,7 @@ struct HelpersSection: View {
                         Label(state(h), systemImage: h.on ? "checkmark.circle.fill" : "circle.slash").font(.callout).foregroundStyle(h.on ? Color.green : .secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Toggle("Use", isOn: Binding(get: { h.on }, set: { v in Task { await send("use-helper", ["model": h.model, "on": v]) } })).toggleStyle(.switch).labelsHidden().disabled(busy).accessibilityLabel("Use the helper for \(h.name)")
+                    Toggle("Use", isOn: Binding(get: { h.on }, set: { v in Task { await send("use-helper", ["model": h.model, "on": v]) } })).toggleStyle(.switch).labelsHidden().accessibilityLabel("Use the helper for \(h.name)")
                     Button("Measure") { Task { await send("test-helper", ["model": h.model]) } }.disabled(busy).help("Compare the speed with and without it. Takes a few minutes").accessibilityLabel("Measure the helper for \(h.name)")
                     Button("Remove") { Task { await send("remove-helper", ["model": h.model]) } }.disabled(busy).accessibilityLabel("Remove the helper for \(h.name)")
                 }.padding(.vertical, 5)
@@ -44,6 +44,7 @@ struct HelpersSection: View {
                     Button("Download") { Task { await send("get-helper", ["model": o.model]) } }.disabled(!o.blocked.isEmpty || downloading != nil || busy).accessibilityLabel("Download the helper for \(o.name)")
                 }.padding(.vertical, 5)
             }
+            if busy, !here.isEmpty { Label("Measure and Remove wait until the model is free. Pause or stop what is running to use them now.", systemImage: "clock").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 10) {
                 Button(offers == nil ? "Find Helpers for My Models" : "Look Again") { look() }.disabled(looking || blocked)
                 if looking { ProgressView().controlSize(.small) }
