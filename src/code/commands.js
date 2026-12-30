@@ -7,6 +7,7 @@ import { overview } from '../compat.js';
 import { stats } from '../model.js';
 import { clip } from '../tools.js';
 import { budget } from './room.js';
+import { address, idOf, inspect, isRemote } from '../remote.js';
 import { agents, commands, fill, instructions, memoryFile, noted, skills } from './extras.js';
 import { closeAll, connect } from './mcp.js';
 import { CUSTOM, custom, editCustom, trust } from './custom.js';
@@ -47,10 +48,18 @@ export const BUILT = {
   map: { any: true, note: 'Show the most used code of this project', run: async (c) => note(c, map(c.folder, await listFiles(c.folder), { max: 4000 }) || 'There is no code here yet.') },
   memory: { any: true, note: 'Show the instructions it always reads', run: (c) => { const all = instructions(c.folder); note(c, all.length ? all.map((x) => `${x.file} (${x.from})\n${clip(x.text, 1500)}`).join('\n\n') : `There are none yet. Type "# something to remember", or put them in ${memoryFile(c.folder)}. ${path.join(HOME, 'AGENTS.md')} is read in every project.`); } },
   context: { any: true, note: 'Show how full the chat is', run: (c) => { const limit = budget(modelPath()), of = (role) => Math.round(c.messages.filter((m) => m.role === role).reduce((n, m) => n + JSON.stringify(m).length, 0) / 3.6); note(c, `${Math.round(((c.used || 0) / limit) * 100)}% full: ${c.used || 0} of ${limit} tokens.\nAbout ${of('user')} are your messages and the project, ${of('assistant')} its answers, ${of('tool')} what it looked at, and the rest its rules and tools.`); } },
-  usage: { any: true, note: 'Show the time and words this chat took', run: (c) => note(c, `${c.spent || 0} tokens written in this chat, at ${stats.tokensPerSecond || 'an unknown number of'} tokens per second. Cost: nothing, it all runs on this Mac.\nThe model uses ${(stats.memoryGB || 0).toFixed(1)} GB of the ${settings.memoryCapGB} GB it may use.`) },
+  usage: { any: true, note: 'Show the time and words this chat took', run: (c) => note(c, `${c.spent || 0} tokens written in this chat, at ${stats.tokensPerSecond || 'an unknown number of'} tokens per second. ${isRemote(modelPath()) ? `It runs on ${settings.server.url}.` : `Cost: nothing, it all runs on this Mac.\nThe model uses ${(stats.memoryGB || 0).toFixed(1)} GB of the ${settings.memoryCapGB} GB it may use.`}`) },
   model: { note: 'Show the models, or use another one', hint: '[name]', run: async (c, a) => {
     const all = (await overview({ limitGB: settings.memoryCapGB })).models.filter((m) => ['good', 'slow'].includes(m.fit)); if (!a) return note(c, all.map((m) => `${m.id === modelPath() ? '✓' : ' '} ${m.name}  ${m.reason}`).join('\n') || 'No model fits your memory limit.');
     const hit = all.filter((m) => m.name.toLowerCase().includes(a.toLowerCase())); if (hit.length !== 1) throw new Error(hit.length ? `More than one fits: ${hit.map((m) => m.name).join(', ')}.` : `No model that fits is called ${a}.`); saveSettings({ model: hit[0].id, modelName: hit[0].name }); note(c, `Now using ${hit[0].name}.`);
+  } },
+  server: { note: 'Use a model on your team\'s own server', hint: '[<address> <key> [model] | off]', run: async (c, a) => {
+    const now = isRemote(modelPath()), [url, key = '', want = ''] = a.split(/\s+/);
+    if (!a) return note(c, now ? `Using ${settings.modelName} on ${settings.server.url}. Type /server off to use a model on this Mac again.` : 'No team server is in use. Add one with /server <address> <key>.');
+    if (a === 'off') { if (now) saveSettings({ model: settings.before?.model || '', modelName: settings.before?.modelName || '' }); saveSettings({ server: null, before: null }); return note(c, 'The team server and its key are forgotten. Chats use the model on this Mac again.'); }
+    address(url); const s = await inspect(url, key === '-' ? '' : key, want);
+    saveSettings({ server: s, ...(!now && { before: { model: settings.model, modelName: settings.modelName } }), model: idOf(s.name), modelName: `${s.name} (team server)` });
+    note(c, `Now using ${s.name} on ${s.url}. It can use tools${s.sees ? ' and see pictures' : ', but not see pictures'}, and a chat can be ${s.context} tokens long. From now on, what the model reads of your projects is sent to that server.`);
   } },
   style: { any: true, note: 'How it answers: normal, short or explain', hint: '<style>', run: (c, a) => { if (!['normal', 'short', 'explain'].includes(a)) throw new Error('Pick one of: normal, short, explain.'); saveSettings({ style: a }); note(c, 'New chats use this style.'); } },
   loop: { any: true, note: 'Send a message again and again', hint: '<5m> <message>, or stop', run: (c, a) => {
@@ -74,7 +83,7 @@ export const BUILT = {
   } },
   doctor: { any: true, note: 'Check that everything works', run: async (c) => {
     const v = async (cmd, args) => { const r = await exec(cmd, args, { timeout: 8000 }); return r.code === 0 ? `✓ ${cmd} ${r.stdout.trim().split('\n')[0].slice(0, 60)}` : `✗ ${cmd} is missing`; }, box = await runIn(c.folder, C.tmpOf(c), 'touch ../patchling-check 2>/dev/null && echo open || echo shut', { timeout: 8000 });
-    note(c, [`✓ Node ${process.version}`, await v('git', ['--version']), modelPath() && fs.existsSync(modelPath()) ? `✓ Model ${path.basename(modelPath())}` : '✗ No model chosen. Pick one in Models.', box.out.trim() === 'shut' ? '✓ The sandbox keeps commands inside the project' : '✗ The sandbox does not work, so do not let it run commands', `✓ Chats are kept in ${HOME}`].join('\n'));
+    note(c, [`✓ Node ${process.version}`, await v('git', ['--version']), isRemote(modelPath()) ? await inspect(settings.server.url, settings.server.key, settings.server.name).then((s) => `✓ Model ${s.name} on ${s.url}`, (e) => `✗ Team server: ${e.message}`) : modelPath() && fs.existsSync(modelPath()) ? `✓ Model ${path.basename(modelPath())}` : '✗ No model chosen. Pick one in Models.', box.out.trim() === 'shut' ? '✓ The sandbox keeps commands inside the project' : '✗ The sandbox does not work, so do not let it run commands', `✓ Chats are kept in ${HOME}`].join('\n'));
   } },
 };
 // Built-in ones first, then those of the project and the person, then skills.

@@ -11,6 +11,7 @@ import { callTool, clip, safePath } from '../tools.js';
 import { runIn } from '../sandbox.js';
 import { syntaxCheck } from '../rewrite.js';
 import { budget, learned, room } from './room.js';
+import { isRemote } from '../remote.js';
 import { checkFolder, listFiles, search, about, mentioned, person } from './project.js';
 import { plan, write, remember, undo as putBack } from './edits.js';
 import { decide, MODES, INSTALLS, WINDOWS } from './rules.js';
@@ -166,7 +167,7 @@ function hear(id, text, pictures) {
   if (/^!\s*\S/.test(text)) return shell(c, text.slice(1).trim());
   if (testing.on) throw new Error(TESTING);
   checkFolder(c.folder);
-  const least = smallestGB(weightsGB(modelPath())); if (settings.memoryCapGB < least) throw new Error(`This model needs a memory limit of at least ${least} GB. Raise the limit, or pick a smaller model in Models.`);
+  const least = isRemote(modelPath()) ? 0 : smallestGB(weightsGB(modelPath())); if (settings.memoryCapGB < least) throw new Error(`This model needs a memory limit of at least ${least} GB. Raise the limit, or pick a smaller model in Models.`);
   if (!c.title) c.title = (cmd?.title || text).split('\n')[0].replace(/^(.{40,70})\s.*$/, '$1').slice(0, 72);
   put(c, { kind: 'user', text, ...pics });
   begin(c, async () => { if (cmd?.work) return cmd.work(c, rest.trim()); await turn(c, cmd ? await cmd.prompt(c, rest.trim()) : text); });
@@ -212,7 +213,7 @@ export function fork(id, at) {
 export function rename(id, title) { const c = need(id); c.title = String(title || '').trim().slice(0, 100) || c.title; save(c); bump(); }
 
 const calm = () => { try { return +execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8' }) < 4; } catch { return true; } };
-async function gate(c) { for (; !calm(); ) { if (c.live.abort.signal.aborted) throw new Error('stopped'); unload(); doing(c, 'Waiting: your Mac is low on memory'); await new Promise((r) => setTimeout(r, 3000)); } }
+async function gate(c) { if (isRemote(using(c))) return; for (; !calm(); ) { if (c.live.abort.signal.aborted) throw new Error('stopped'); unload(); doing(c, 'Waiting: your Mac is low on memory'); await new Promise((r) => setTimeout(r, 3000)); } }
 
 // The first thing in a chat: the rules, the project, and what is there to use.
 async function opening(c) {
@@ -664,7 +665,7 @@ const UPDATE = '\nYour notes from before are at the start of this chat. Bring th
 
 export async function shorten(c, now = false, keepThis = '') {
   // A model that turned out to need less memory than thought can be loaded again with room for a longer chat.
-  const id = using(c), better = room(id); if (stats.context && better > stats.context * 1.4 && size(c) > stats.context * 0.6) unload();
+  const id = using(c), better = room(id); if (!isRemote(id) && stats.context && better > stats.context * 1.4 && size(c) > stats.context * 0.6) unload();
   const limit = budget(id); if (!now && (size(c) < limit - 1500 || c.messages.length < 4)) return;
   if (!now) { c.counted = 0; if (trim(c.messages, limit * 0.2, () => size(c) < limit * 0.6)) { c.used = size(c); return; } }
   doing(c, 'Making room in the chat'); mend(c); await hooks(c, 'PreCompact', { trigger: now ? 'manual' : 'auto' }); const before = unpack(c.messages); let notes = '';

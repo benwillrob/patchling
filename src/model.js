@@ -11,6 +11,7 @@ import { afterAwake, awakeMs } from './awake.js';
 import { settings, modelPath, HOME } from './config.js';
 import { take, give, taken } from './turns.js';
 import { cannotLoad, whyNot } from './broken.js';
+import { isRemote, remoteChat } from './remote.js';
 
 let stopReason = '', loaded = '', proc = null, port = 0, ready = null, idleTimer = null, busy = 0;
 export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
@@ -129,6 +130,12 @@ export function unload() {
 }
 
 export async function chat(messages, tools, { signal, maxTokens = 3000, think = true, model = modelPath(), onDelta = null, choice = '', temperature = 0.6, seed } = {}) {
+  // A model on a server takes no memory here, and answers more than one chat at once.
+  if (isRemote(model)) {
+    const t = awakeMs(), r = await remoteChat(messages, tools, { signal, maxTokens, think, model, onDelta, choice, temperature, seed }, gather), usage = r.usage || { prompt_tokens: 0, completion_tokens: 0 }, seconds = (awakeMs() - t) / 1000;
+    stats.tokensPerSecond = Math.round((usage.completion_tokens / Math.max(0.5, seconds)) * 10) / 10;
+    return { message: r.choices[0].message, finish: r.choices[0].finish_reason, usage, seconds, peakGB: 0 };
+  }
   clearTimeout(idleTimer); busy++;
   try {
     if (loaded !== model && proc) unload();

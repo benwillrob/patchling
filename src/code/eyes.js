@@ -5,6 +5,7 @@ import { installed } from '../models.js';
 import { settings, saveSettings, modelPath } from '../config.js';
 import { MODELS_DIR, SPARE, download, fetchModel, freeDisk } from '../suggest.js';
 import { room } from './room.js';
+import { isRemote } from '../remote.js';
 
 // Lets a model without eyes ask about a picture. A second, small model that can see is loaded in its place for a moment,
 // answers in words, and makes room again. Which one that is, the person picks on the Models page. Without one, nothing is seen.
@@ -17,7 +18,8 @@ export const OFFERS = [
 
 // The part of a model that reads pictures is a file of its own, next to the rest of it.
 export const partOf = (model) => { try { const f = model.endsWith('.gguf') && fs.readdirSync(path.dirname(model)).find((x) => /mmproj.*\.gguf$/i.test(x)); return f ? path.join(path.dirname(model), f) : ''; } catch { return ''; } };
-export const eyes = () => (settings.eyes && fs.existsSync(settings.eyes) && partOf(settings.eyes) ? settings.eyes : '');
+// A model on a server that can see looks for itself, so no second model has to be loaded here.
+export const eyes = () => (isRemote(modelPath()) && settings.server?.sees ? modelPath() : settings.eyes && fs.existsSync(settings.eyes) && partOf(settings.eyes) ? settings.eyes : '');
 const partGB = (model) => fs.statSync(partOf(model)).size / GB;
 // Qwen models misread small pictures unless they get at least 1024 tokens for one, as llama.cpp itself warns. The part says what kind it is.
 const kindOf = (part) => { const b = Buffer.alloc(65536), f = fs.openSync(part, 'r'); try { fs.readSync(f, b, 0, b.length, 0); } finally { fs.closeSync(f); } return b.toString('latin1').match(/clip\.(?:vision\.)?projector_type[^]{12}([\w.]+)/)?.[1] || ''; };
@@ -50,7 +52,7 @@ const seen = async (id, png, question, signal) => {
 // For testing one: `work` gets a function that shows it a picture. Nothing else may be using a model meanwhile.
 export async function trySeeing(id, work) { unload(); trying = id; try { return await work((png, question, signal) => seen(id, png, question, signal)); } finally { trying = ''; unload(); } }
 export async function lookAt(png, question, signal) {
-  const id = eyes(); if (!id) throw new Error(NONE); await until(() => !looking, signal); looking = true; const swap = id !== modelPath(), had = stats.context; let mine = false;
+  const id = eyes(); if (!id) throw new Error(NONE); if (isRemote(id)) return await seen(id, png, question, signal) || 'It gave no answer.'; await until(() => !looking, signal); looking = true; const swap = id !== modelPath(), had = stats.context; let mine = false;
   try {
     await until(() => !writing, signal); mine = true; return await seen(id, png, question, signal) || 'It gave no answer.';
   } finally { if (mine && swap) { unload(); stats.context = had; } looking = false; }

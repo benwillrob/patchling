@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { HOME, settings, readJSON, writeJSON } from '../config.js';
 import { app, stats } from '../model.js';
 import { contextFor, weightsGB } from '../memory.js';
+import { isRemote, roomOf } from '../remote.js';
 
 // How long a chat can get. llama.cpp sets the space for it aside when a model loads and writes in its log how much
 // that took, which is often far less than the careful guess made for fixes. So after the first time the real figure is used.
@@ -23,4 +24,4 @@ export function room(model, limitGB = settings.memoryCapGB) {
 export const learned = (model) => { if (known[model] || !/\.gguf$|\/blobs\//.test(model)) return; try { learn(model, fs.readFileSync(path.join(HOME, 'model.log'), 'utf8')); } catch {} };
 app.name = 'Patchling Code'; app.room = room;
 // What fits now: what the loaded model was given, or what it will get.
-export const budget = (model) => stats.context || room(model) || contextFor(weightsGB(model), settings.memoryCapGB, settings.maxContext);
+export const budget = (model) => (isRemote(model) ? roomOf() : 0) || stats.context || room(model) || contextFor(weightsGB(model), settings.memoryCapGB, settings.maxContext);

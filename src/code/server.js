@@ -13,6 +13,7 @@ import { browse, pick } from '../shop.js';
 import { awake, setAwake } from '../caffeine.js';
 import * as C from './chat.js';
 import { room } from './room.js';
+import { isRemote, roomOf } from '../remote.js';
 import { MODES } from './rules.js';
 import { listFiles } from './project.js';
 import { asText, list as commandList } from './commands.js';
@@ -40,7 +41,7 @@ const api = {
   'GET state': () => ({
     model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '' },
     caffeine: awake(), download, trials, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
-    room: at(maxMemoryGB) ? { baseGB: 0, perToken: 0, most: at(settings.memoryCapGB) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext },
+    room: isRemote(modelPath()) ? { baseGB: 0, perToken: 0, most: roomOf() } : at(maxMemoryGB) ? { baseGB: 0, perToken: 0, most: at(settings.memoryCapGB) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext },
     settings: { memoryCapGB: settings.memoryCapGB, mode: settings.mode || 'auto', think: settings.think !== false, idleSeconds: settings.idleSeconds, style: settings.style || 'normal', custom: CUSTOM, computer: !!settings.computer, apps: settings.apps || [] },
     folders: (settings.folders || []).map((f) => ({ path: f, name: path.basename(f), there: fs.existsSync(f), allowed: settings.allowed?.[f] || [] })),
     chats: [...C.chats.values()].sort((a, b) => b.updated - a.updated).map(C.summary),
