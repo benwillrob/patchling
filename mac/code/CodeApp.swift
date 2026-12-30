@@ -17,6 +17,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             .commands {
                 CommandGroup(replacing: .newItem) {
                     Button("New Chat") { store.newChat() }.keyboardShortcut("n")
+                    Button("New Project…") { store.starting = true }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(store.state == nil)
                     Button("Open Folder…") { store.openFolder() }.keyboardShortcut("o")
                     Button("Open from GitHub…") { store.cloning = true }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(store.state?.internet.blocked != false)
                 }

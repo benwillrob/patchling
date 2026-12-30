@@ -58,12 +58,12 @@ export const BUILT = {
   pull: { note: 'Get the newest commits', run: (c) => act(c, { do: 'pull' }) },
   push: { note: 'Push this branch', run: (c) => act(c, { do: 'push' }) },
   pr: { note: 'Open a pull request. Without a title, it writes one', hint: '[title]', title: 'Open a pull request', prompt: (c, a) => (a ? `${LETIT.pr}\nUse this title: ${a}` : LETIT.pr) },
-  github: { any: true, note: 'Sign in to GitHub, or connect this folder to a repository', hint: '[login | logout | connect <owner/name> | create <name>]', run: async (c, a) => {
+  github: { any: true, note: 'Sign in to GitHub, put this project in a new private repository, or connect it to one', hint: '[login | logout | connect <owner/name> | create <name>]', run: async (c, a) => {
     const [what, arg = ''] = a.split(/\s+/);
     if (!what) { const w = await who('github.com', true); return note(c, w.user ? `Signed in to GitHub as ${w.user}.` : w.problem || (online() ? 'Not signed in. Type /github login.' : 'The internet is blocked.')); }
     if (what === 'login') { const l = await P.login(arg); return note(c, l.code ? `Open ${l.url} and type this code: ${l.code}\nThen type /github to see whether it worked.` : l.error || 'Signed in.'); }
     if (what === 'logout') { await logout(arg || undefined); return note(c, 'Signed out. Patchling uses the same sign-in, so it is signed out too.'); }
-    if (['connect', 'create'].includes(what) && arg) return note(c, (await P.link({ folder: c.folder, ...(what === 'create' ? { create: arg } : { url: arg }) })).text);
+    if (['connect', 'create'].includes(what) && arg) return note(c, (await P.link({ folder: c.folder, ...(what === 'create' ? { create: arg, push: true } : { url: arg }) })).text);
     throw new Error('Write /github, /github login, /github logout, /github connect <owner/name>, or /github create <name>.');
   } },
   map: { any: true, note: 'Show the most used code of this project', run: async (c) => note(c, map(c.folder, await listFiles(c.folder), { max: 4000 }) || 'There is no code here yet.') },

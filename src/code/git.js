@@ -216,6 +216,22 @@ export async function pull(folder, signal) {
 }
 // Whether nothing was ever pushed there. Asked online, so an old copy of what is there does not count.
 export async function isEmpty(folder) { const s = await status(folder), r = target(s); return !(await git(s.root, ['ls-remote', '--heads', r.name], { net: true, host: r.host, timeout: 30000 })).trim(); }
+// A project that starts with git: what never belongs in it is named first, so it does not go along by accident.
+export function ignore(folder) {
+  const has = (f) => fs.existsSync(path.join(folder, f)), l = ['.DS_Store', '.env', '.env.*', '!.env.example', 'node_modules/', '__pycache__/', '.venv/', has('venv/pyvenv.cfg') && 'venv/', has('Cargo.toml') && 'target/', has('Package.swift') && '.build/'].filter(Boolean);
+  try { fs.writeFileSync(path.join(folder, '.gitignore'), `${l.join('\n')}\n`, { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+}
+// What should not go online, before anything does: files GitHub refuses for their size, and what looks like a password or key.
+// All commits count, because deleting a file later does not take it out of the older ones.
+const KEYS = '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|AKIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{30}|xox[bap]-[0-9A-Za-z-]{20}|AIza[0-9A-Za-z_-]{35}', MOST = 100 * 1024 * 1024;
+export async function beforeSharing(folder) {
+  const s = await status(folder), big = s.files.filter((f) => { try { return fs.statSync(path.join(s.root, f.path)).size > MOST; } catch { return false; } }).map((f) => f.path), secret = new Set(); if (s.first) return { big, secret: [] };
+  const omitted = lines(await git(s.root, ['rev-list', '--objects', `--filter=blob:limit=${MOST + 1}`, '--filter-print-omitted', 'HEAD'], { timeout: 300000 })).filter((l) => l[0] === '~').map((l) => l.slice(1));
+  if (omitted.length) for (const l of lines(await git(s.root, ['rev-list', '--objects', 'HEAD'], { timeout: 300000 }))) if (omitted.includes(l.split(' ')[0])) big.push(l.slice(l.indexOf(' ') + 1));
+  for (const f of (await git(s.root, ['log', '--diff-filter=A', '--no-renames', '--name-only', '--format=', '-z', 'HEAD', '--'], { timeout: 120000 })).split('\0').map((f) => f.trim())) if (f && SECRET.test(f)) secret.add(f);
+  const r = await raw(s.root, ['grep', '-lIzE', '-e', KEYS, 'HEAD', '--'], { timeout: 120000 }); if (r.code > 1) throw new Error(plain(r, 'grep')); for (const f of r.stdout.split('\0')) if (f) secret.add(f.replace(/^HEAD:/, ''));
+  return { big: [...new Set(big)], secret: [...secret] };
+}
 // Always to a branch of the same name, and never by force.
 export async function push(folder, signal) {
   const s = await status(folder), r = target(s); if (s.first) throw new Error('There is no commit to push yet.');

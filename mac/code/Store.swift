@@ -77,6 +77,7 @@ enum Selection: Hashable { case chat(String), models }
     var drafts: [String: String] = [:]
     var pictures: [String: [Data]] = [:] // pasted, and not sent yet
     var composing = false
+    var starting = false // the window to start a new project
     var cloning = false // the window to get a repository from GitHub
 
     @ObservationIgnored private var base: URL?

@@ -43,7 +43,45 @@ export async function act(b) {
 
 // ---- Connecting to a repository, and getting one
 
+// Commits what is there when nothing was committed yet, and says no when something should not go online.
+async function ready(f, sure) {
+  const s = await G.status(f), few = (l) => l.slice(0, 8).join(', ') + (l.length > 8 ? ` and ${l.length - 8} more` : ''); if (s.busyWith) throw new Error(`A ${s.busyWith} is not finished yet. Finish it first.`); if (!s.branch) throw new Error('You are not on a branch. Make one first.');
+  const made = s.first && G.ignore(s.root), look = async () => { const l = await G.beforeSharing(f); if (l.big.length) throw new Error(`GitHub takes no files over 100 MB: ${few(l.big)}. Add them to .gitignore${s.first ? '' : ', and take them out of the older commits,'} first.`); return l.secret; };
+  let said = ''; if (s.first) { await look(); said = (await G.commit(f, 'First commit', { tmp })).text; }
+  const secret = await look(); if (secret.length && !sure) throw new Error(`These may hold passwords or keys: ${few(secret)}. Nothing was put online.`);
+  return [said, made && 'Made a .gitignore, which keeps things like .env and node_modules out.', !s.first && s.files.length && 'Changes that are not committed yet stayed here.'].filter(Boolean).join(' ');
+}
+const dashed = (n) => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/^[-.]+|-+$/g, '');
+async function free(host, name) {
+  const me = await H.who(host, true); if (!me.user) throw new Error(me.problem || H.needsLogin(host)); const full = name.includes('/') ? name : `${me.user}/${name}`; if (!H.goodRepo(full)) throw new Error('Use letters, numbers, dots and dashes for the name.');
+  let had; try { had = await H.repo(host, full); } catch (e) { if (e.code !== 404) throw e; } if (had) throw new Error(`There is already a repository ${had.name} on GitHub. Pick another name, or connect to that one.`);
+}
+// A project folder goes to GitHub in one step: git, a first commit, the repository, and the push. All that can be said no to
+// comes before the repository is made, so that no empty one is left behind.
+async function put(f, b) {
+  quiet(f); const host = String(b.host || 'github.com'), before = await G.status(f), old = before.uses && before.remotes.find((r) => r.name === 'origin'); if (before.remotes?.length && !b.replace) throw new Error('This project is already connected to a repository.');
+  let url = String(b.url || '').trim(), name = String(b.create || '').trim(); if (b.create) await free(host, name); else { if (H.goodRepo(url)) url = `https://${host}/${url}.git`; name = G.parse(url)?.repo || url; }
+  if (!before.uses) await G.init(f); const told = await ready(f, !!b.sure); if (b.create) ({ url, name } = await H.create(host, name, b.private !== false));
+  await G.connect(f, url, !!b.replace); const was = old && old.url !== url ? ` It was connected to ${old.url} before. Nothing was changed there.` : '';
+  try {
+    if (!b.create && !(await G.isEmpty(f))) { await G.fetchNow(f); return { text: `Connected to ${name}. There are files in it already, so nothing was pushed. Pull to bring both together, then push. ${told}${was}`.trim() }; }
+    await G.push(f);
+  } catch (e) { return { text: `Connected to ${name}, but your files are not there yet: ${e.message} Press Push to try again.${was}` }; }
+  const s = await G.status(f), more = (await G.branches(f)).here.length - 1; return { text: `Your project is in ${name} now. ${told}${more > 0 ? ` Only ${s.branch} was pushed. Switch to another branch to push that one too.` : ''}${was}`.replace(/ +/g, ' ').trim(), link: s.remote.host ? `https://${s.remote.host}/${s.remote.repo}` : '' };
+}
+// A new project from nothing: a folder with git in it, and a repository on GitHub if wanted.
+export async function begin(b) {
+  const name = String(b.name || '').trim(), repo = dashed(name), host = 'github.com'; if (!name || name.length > 100 || /[/:\\\0-\x1f]/.test(name) || name.startsWith('.')) throw new Error('That name cannot be used for a folder.');
+  if (b.hub) { needOnline(); if (!repo) throw new Error('Use letters, numbers, dots and dashes for the name.'); await free(host, repo); }
+  const into = String(b.into || place()); if (into === path.join(os.homedir(), 'Developer')) fs.mkdirSync(into, { recursive: true }); if (!fs.existsSync(into)) throw new Error('The folder to put it in does not exist.');
+  const dir = path.join(into, name); try { fs.mkdirSync(dir); } catch (e) { throw new Error(e.code === 'EEXIST' ? `There is already a folder ${name} there. Open it, and press Git to put it on GitHub.` : `The folder could not be made: ${e.message}`); }
+  fs.writeFileSync(path.join(dir, 'README.md'), `# ${name}\n`); G.ignore(dir); saveSettings({ cloneTo: into }); const c = create(dir); let problem = '', text = '', link = '';
+  try { await G.init(c.folder); await G.commit(c.folder, 'First commit'); } catch (e) { problem = `The project is there, but the first commit did not work: ${e.message}`; }
+  if (b.hub && !problem) try { ({ text, link = '' } = await put(c.folder, { create: repo, private: b.private })); if (!link) problem = text; } catch (e) { problem = `The project is there, but not on GitHub: ${e.message}`; }
+  return { chat: c.id, folder: c.folder, text, link, problem };
+}
 export async function link(b) {
+  if (b.push) { const f = folderOf(b); needOnline(); const r = await put(f, b); tell(f, r.text); return r; }
   const f = folderOf(b); needOnline(); let url = String(b.url || '').trim(), name = '';
   if (b.create) { if ((await G.status(f)).remotes?.length && !b.replace) throw new Error('This project is already connected to a repository.'); if (!(await G.rootOf(f))) await G.init(f); const r = await H.create(String(b.host || 'github.com'), String(b.create).trim(), b.private !== false); url = r.url; name = r.name; }
   else { if (H.goodRepo(url)) url = `https://${b.host || 'github.com'}/${url}.git`; if (!(await G.rootOf(f))) await G.init(f); name = G.parse(url)?.repo || url; }

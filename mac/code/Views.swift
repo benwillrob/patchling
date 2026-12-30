@@ -34,6 +34,7 @@ struct ContentView: View {
             Task { await store.newChat(in: u.path) }; return true
         }
         .sheet(isPresented: $store.cloning) { CloneSheet(store: store) }
+        .sheet(isPresented: $store.starting) { NewProjectSheet(store: store) }
         .alert("That did not work", isPresented: Binding(get: { store.alert != nil }, set: { if !$0 { store.alert = nil } })) {} message: { Text(store.alert ?? "") }
     }
 }
@@ -74,6 +75,7 @@ struct Sidebar: View {
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 Menu("Open") {
+                    Button("New Project…") { store.starting = true }
                     Button("Folder on This Mac…") { store.openFolder() }
                     Button("From GitHub…") { store.cloning = true }.disabled(store.state?.internet.blocked != false)
                 }.menuStyle(.button).buttonStyle(.glass).fixedSize().disabled(store.state == nil)
@@ -108,6 +110,7 @@ struct Welcome: View {
                 Text("Then say what you want. A model on this Mac reads the code, changes it and tests it. Your code never leaves your Mac.")
             } actions: {
                 Button("Open Folder") { store.openFolder() }.buttonStyle(.glassProminent).controlSize(.large).disabled(store.state == nil)
+                Button("New Project") { store.starting = true }.buttonStyle(.glass).controlSize(.large).disabled(store.state == nil)
                 Button("Open from GitHub") { store.cloning = true }.buttonStyle(.glass).controlSize(.large).disabled(store.state?.internet.blocked != false)
             }
         }

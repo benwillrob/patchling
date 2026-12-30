@@ -74,6 +74,7 @@ const api = {
   'GET git-pull': (q) => P.pull(open(q.folder)),
   'POST git': (_, b) => P.act(b),
   'POST git-link': (_, b) => P.link(b),
+  'POST new-project': (_, b) => P.begin(b),
   'GET github': (q) => P.hub(q),
   'GET github-repos': () => repos(),
   'POST github-login': (_, b) => P.login(String(b.host || '')),

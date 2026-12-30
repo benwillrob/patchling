@@ -59,7 +59,7 @@ struct GitPanel: View {
             case .commit(let c): ChangeSheet(store: store, folder: folder, title: c.text, commit: c.id)
             case .branch: BranchSheet { n in act("branch", ["text": n]) }
             case .pull: PullSheet(to: pull?.to ?? "", main: pull?.main ?? "main", title: git?.commits?.first?.text ?? "", uncommitted: !files.isEmpty) { t, b, d in act("open-pr", ["text": t, "body": b, "draft": d]) }
-            case .connect: ConnectSheet(store: store, folder: folder, had: git?.remote != nil) { t in said = t; Task { await load(); await loadPull() } }
+            case .connect: ConnectSheet(store: store, folder: folder, had: git?.remote != nil) { t, l in said = t; link = l; problem = ""; Task { await load(); await loadPull() } }
             }
         }
         .confirmationDialog(question, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
@@ -366,8 +366,9 @@ struct RepoList: View {
 }
 struct ConnectSheet: View {
     var store: Store, folder: String, had: Bool
-    var done: (String) -> Void
+    var done: (String, String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var push = true
     @State private var new = true
     @State private var name = ""
     @State private var pick = ""
@@ -385,19 +386,58 @@ struct ConnectSheet: View {
                 Toggle("Private, so only people you invite can see it", isOn: $hidden)
                 if !hidden { Label("Anyone on the internet can read a public repository.", systemImage: "globe").font(.callout).foregroundStyle(.orange) }
             } else { RepoList(store: store, pick: $pick) }
+            Toggle("Put this project there now", isOn: $push)
+            Text(push ? "Makes a first commit if there is none, and pushes this branch." : "Only connects them. You commit and push when you want.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if had { Label("This folder is connected already. The new repository takes its place. Nothing online is deleted.", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
-            HStack { if busy { ProgressView().controlSize(.small) }; Spacer(); Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction); Button(new ? "Create and Connect" : "Connect", action: go).keyboardShortcut(.defaultAction).disabled(busy || (new ? name : pick).trimmingCharacters(in: .whitespaces).isEmpty) }
+            HStack { if busy { ProgressView().controlSize(.small) }; Spacer(); Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction); if problem.contains("may hold passwords or keys") { Button("Put It There Anyway") { go(sure: true) }.disabled(busy) }; Button(new ? "Create Repository" : "Connect") { go() }.keyboardShortcut(.defaultAction).disabled(busy || (new ? name : pick).trimmingCharacters(in: .whitespaces).isEmpty) }
         }
         .textFieldStyle(.roundedBorder).padding(20).frame(width: 480)
         .onAppear { name = (folder as NSString).lastPathComponent.replacingOccurrences(of: " ", with: "-") }.task { await who() }
     }
     private func who() async { let h: HubState? = try? await store.call("github", query: ["now": "1"]); user = h?.user }
-    private func go() {
-        struct Reply: Decodable { var text: String }
+    private func go(sure: Bool = false) {
+        struct Reply: Decodable { var text: String; var link: String? }
         busy = true; problem = ""
-        Task { defer { busy = false }; do { let r: Reply = try await store.call("git-link", body: (new ? ["create": name, "private": hidden] : ["url": pick]).merging(["folder": folder, "replace": had]) { a, _ in a }); done(r.text); dismiss() } catch { problem = error.localizedDescription } }
+        Task { defer { busy = false }; do { let r: Reply = try await store.call("git-link", body: (new ? ["create": name, "private": hidden] : ["url": pick]).merging(["folder": folder, "replace": had, "push": push, "sure": sure]) { a, _ in a }); done(r.text, r.link ?? ""); dismiss() } catch { problem = error.localizedDescription } }
     }
+}
+// A project from nothing: a new folder that uses git, and a repository for it on GitHub if wanted.
+struct NewProjectSheet: View {
+    var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var into = ""
+    @State private var online = false
+    @State private var hidden = true
+    @State private var busy = false
+    @State private var problem = ""
+    @State private var user: String?
+    private var blocked: Bool { store.state?.internet.blocked != false }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("New Project").font(.headline)
+            TextField("Name", text: $name, prompt: Text("Name of the project"))
+            LabeledContent("Put it in") { HStack { Text((into as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle); Button("Change…") { choose() } } }
+            Toggle("Make a repository for it on GitHub", isOn: $online).disabled(blocked)
+            if online {
+                if user == "" { SignIn(store: store) { Task { await who() } } }
+                Toggle("Private, so only people you invite can see it", isOn: $hidden)
+                if !hidden { Label("Anyone on the internet can read a public repository.", systemImage: "globe").font(.callout).foregroundStyle(.orange) }
+            }
+            if !problem.isEmpty { Text(problem).font(.callout).foregroundStyle(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+            HStack { if busy { ProgressView().controlSize(.small) }; Spacer(); Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy); Button("Create Project", action: go).keyboardShortcut(.defaultAction).disabled(busy || into.isEmpty || name.trimmingCharacters(in: .whitespaces).isEmpty) }
+        }
+        .textFieldStyle(.roundedBorder).padding(20).frame(width: 480)
+        .task { await who(); online = !blocked && user?.isEmpty == false }
+    }
+    private func who() async { if let h: HubState = try? await store.call("github", query: ["now": "1"]) { user = h.user; if into.isEmpty { into = h.place } } }
+    private func go() {
+        struct Made: Decodable { var chat: String, problem: String }
+        busy = true; problem = ""
+        Task { defer { busy = false }; do { let m: Made = try await store.call("new-project", body: ["name": name, "into": into, "hub": online && !blocked, "private": hidden]); await store.refresh(); store.selection = .chat(m.chat); dismiss(); if !m.problem.isEmpty { store.alert = m.problem } } catch { problem = error.localizedDescription } }
+    }
+    private func choose() { let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true; p.prompt = "Choose"; if p.runModal() == .OK, let u = p.url { into = u.path } }
 }
 // Gets a repository onto this Mac, and opens a chat in it.
 struct CloneSheet: View {
