@@ -47,6 +47,13 @@ export const fits = (rule, minor) => (rule || '').split(',').every((part) => {
   const n = +m[2], patch = !!m[3] && m[3] !== '.*' && m[3] !== '.0';
   return { '>=': minor >= n, '<=': minor <= n, '==': minor === n, '!=': patch || minor !== n, '~=': m[3] ? minor === n : minor >= n, '>': patch ? minor >= n : minor > n, '<': patch ? minor <= n : minor < n }[m[1]];
 });
+// Why pip could not install something, in one line. `newest` is the newest Python that a package it needs has a version for,
+// when this one (3.<minor>) is too new for it. pip then lists the versions it passed over, with the Pythons they are for.
+export function pipSaid(out, minor) {
+  const wanted = out.match(/No matching distribution found for ([\w.-]+)/)?.[1], tops = wanted ? [...out.matchAll(/Requires-Python ([^;\n]+)/g)].map((m) => +m[1].match(/<\s*3\.(\d+)/)?.[1] - 1).filter((n) => n < minor) : [];
+  const newest = tops.length ? Math.max(...tops) : null, last = out.split('\n').map((l) => l.trim()).filter((l) => /^(ERROR|error|E):?\s/.test(l) && !/^ERROR: Ignored/.test(l)).at(-1) || '';
+  return { newest, why: wanted ? `${wanted}, which it needs, has no version for ${newest ? `Python 3.${minor}` : 'this Mac'}.` : clip(last.replace(/^(ERROR|error|E):?\s*/, ''), 200) };
+}
 const INSTALL = { pnpm: 'brew install pnpm', yarn: 'brew install yarn', bun: 'brew install oven-sh/bun/bun', cargo: 'brew install rust', go: 'brew install go' };
 
 // How to set a project up and check it. "check" says whether that check is its tests or only its build, "needs" names a tool that is missing.
@@ -88,7 +95,10 @@ export function detect(repo, { has: tool = onPath, python = pythons() } = {}) {
     const ok = python.filter((x) => fits(rule, x.minor));
     if (python.length && !ok.length) out.needs = `Python ${rule}`;
     // Newest first. The very newest can be too new for a package, so an older one gets a turn when setup fails.
-    out.setups = (ok.length ? ok.slice(0, 3).map((x) => x.file) : ['python3']).map((x) => [`${x} -m venv --clear .venv`, `${pip} -U pip pytest`, ...install].join(' && '));
+    const by = (x) => [`${x} -m venv --clear .venv`, `${pip} -U pip pytest`, ...install].join(' && ');
+    out.setups = (ok.length ? ok.slice(0, 3).map((x) => x.file) : ['python3']).map(by); out.minors = ok.slice(0, 3).map((x) => x.minor);
+    // The newest Python here that is no newer than 3.<most>.
+    out.older = (most) => { const x = ok.find((p) => p.minor <= most); return x && { setup: by(x.file), minor: x.minor }; };
     out.test = '.venv/bin/python -m pytest -q';
   } else if (has('Package.swift')) out.test = 'swift test --disable-sandbox';
   // Plain Python projects use the built-in test runner and need nothing installed.
@@ -179,8 +189,15 @@ async function work(j, before = []) {
   };
   for (const [n, setup] of setups.entries()) {
     log('tool', `setup: ${setup}`);
-    const r = await runSandboxed(dir, setup, { timeout: 900000, network: true, signal }), more = r.code && n < setups.length - 1 && !r.timedOut;
-    log(r.code ? 'error' : 'result', r.code ? `Setup failed, ${more ? 'trying another way' : 'continuing without it'}.\n${clip(r.out, 2000)}` : 'Setup done');
+    const r = await runSandboxed(dir, setup, { timeout: 900000, network: true, signal }), minor = conf.setup === undefined && found.minors?.[n], said = r.code && minor ? pipSaid(r.out, minor) : null;
+    // Too new a Python for one of its packages: go straight to one that is not, or say which one is missing.
+    if (said?.newest) {
+      const next = found.older(said.newest); setups.length = found.minors.length = n + 1;
+      if (next) { setups.push(next.setup); found.minors.push(next.minor); } else j.needs = `This project needs Python 3.${said.newest}, because ${said.why} To add it, run "brew install python@3.${said.newest}" in Terminal.`;
+    }
+    const more = r.code && n < setups.length - 1 && !r.timedOut, then = more ? (said?.newest ? `trying Python 3.${found.minors[n + 1]}` : 'trying another way') : 'continuing without it';
+    log(r.code ? 'error' : 'result', r.code ? `Setup failed, ${then}.${r.timedOut ? ' It took too long.' : said?.why ? ` ${said.why}` : ''}\n${clip(r.out.split('\n').filter((l) => !/^ERROR: Ignored the following/.test(l)).join('\n'), 2000)}` : 'Setup done');
+    if (r.code && !more && j.needs) log('note', j.needs);
     if (!more) break;
   }
   if (setups.length) await tidy();
@@ -214,7 +231,7 @@ async function work(j, before = []) {
   // For a random issue, one or two small test files show in seconds whether tests run on this Mac at all.
   if (j.online) {
     const quick = j.check === 'test' ? smallest(repo, testFiles).map((f) => commandFor(repo, [f], testCommand)).filter(Boolean) : [];
-    let ok = false; for (const c of quick.length ? quick : j.check === 'test' && testCommand ? [testCommand] : []) if ((await before0(c, quick.length ? 30000 : LONG)).state === 'passed') { ok = true; break; }
+    let ok = false; for (const c of quick.length ? quick : j.check === 'test' && testCommand ? [testCommand] : []) if ((await before0(c, quick.length ? 30000 : LONG)).state === 'passed') { ok = true; j.needs = ''; break; }
     if (!ok) { log('note', j.needs || (testCommand && j.check === 'test' ? 'Its tests do not run on this Mac, so they cannot check a fix.' : 'It has no tests that run here.')); return 'roll'; }
   }
   const changed = async () => { await github.git(repo, ['add', '-A']); return (await github.git(repo, ['diff', '--cached', '--name-only'])).trim(); };

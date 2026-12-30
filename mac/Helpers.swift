@@ -1,8 +1,9 @@
 import SwiftUI
 
 // Helpers: tiny models that guess ahead for one big model. Both apps show them the same way.
-struct HelperHere: Decodable, Identifiable { var model: String, name: String, sizeGB: Double, page: String, on: Bool, without: Double?, with: Double?, problem: String; var id: String { model } }
-struct HelperOffer: Decodable, Identifiable { var model: String, name: String, by: String, sizeGB: Double, page: String, blocked: String; var id: String { model } }
+// Their ids are not just the model, because the list has a row for the model itself, and of two rows with one id only one is shown.
+struct HelperHere: Decodable, Identifiable { var model: String, name: String, sizeGB: Double, page: String, on: Bool, without: Double?, with: Double?, problem: String; var id: String { "helper:" + model } }
+struct HelperOffer: Decodable, Identifiable { var model: String, name: String, by: String, sizeGB: Double, page: String, blocked: String; var id: String { "offer:" + model } }
 struct HelperOffers: Decodable { var helpers: [HelperOffer] }
 
 struct HelpersSection: View {
@@ -23,6 +24,7 @@ struct HelpersSection: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Helper for \(h.name)").fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                         Text(result(h)).font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                        Label(state(h), systemImage: h.on ? "checkmark.circle.fill" : "circle.slash").font(.callout).foregroundStyle(h.on ? Color.green : .secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Toggle("Use", isOn: Binding(get: { h.on }, set: { v in Task { await send("use-helper", ["model": h.model, "on": v]) } })).toggleStyle(.switch).labelsHidden().disabled(busy).accessibilityLabel("Use the helper for \(h.name)")
@@ -47,7 +49,7 @@ struct HelpersSection: View {
                 if looking { ProgressView().controlSize(.small) }
                 if blocked { Text("The internet is blocked, so nothing can be looked up.").font(.callout).foregroundStyle(.secondary) }
                 else if !problem.isEmpty { Label(problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange) }
-                else if let offers, offers.isEmpty { Text(here.isEmpty ? "There are none for your models yet." : "There are no others for your models yet.").font(.callout).foregroundStyle(.secondary) }
+                else if let offers { let n = offers.filter { o in !here.contains { $0.model == o.model } }.count; Text(n == 0 ? (here.isEmpty ? "There are none for your models yet." : "There are no others for your models yet.") : "Found \(n) that you can download. One does nothing until it is downloaded.").font(.callout).foregroundStyle(.secondary) }
             }.padding(.vertical, 5)
         } header: { Text("Helper models") }
     }
@@ -57,6 +59,11 @@ struct HelpersSection: View {
         guard let a = h.without, let b = h.with else { return "\(size(h.sizeGB)). Not measured yet" }
         let n: (Double) -> String = { $0.formatted(.number.precision(.fractionLength(1))) }
         return "\(size(h.sizeGB)). \(n(b)) tokens per second with it, \(n(a)) without. " + (b > a * 1.05 ? "It helps" : b < a * 0.95 ? "It slows this model down" : "It makes no difference")
+    }
+    private func state(_ h: HelperHere) -> String {
+        if h.on { return "On. \(h.name) uses it from the next time it loads" }
+        if let a = h.without, let b = h.with { return b < a * 0.95 ? "Off, because it is slower with it. You can still switch it on" : b > a * 1.05 ? "Off, because you switched it off" : "Off, because it is no faster with it. You can still switch it on" }
+        return h.problem.isEmpty ? "Off until it is measured. Press Measure, or switch it on" : "Off"
     }
     private func look() {
         looking = true; problem = ""
