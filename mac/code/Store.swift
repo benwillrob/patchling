@@ -33,7 +33,7 @@ enum Mode: String, CaseIterable, Identifiable {
 }
 
 struct EngineState: Decodable {
-    struct Model: Decodable { var state: String, memoryGB: Double, name: String, id: String, otherGPU: Double?, onGPU: Double?, speed: Double?, waitingFor: String
+    struct Model: Decodable { var state: String, memoryGB: Double, name: String, id: String, otherGPU: Double?, onGPU: Double?, speed: Double?, helping: HelperLive?, waitingFor: String
         // Same wording as `ollama ps`.
         var processor: String? {
             guard let g = onGPU else { return nil }

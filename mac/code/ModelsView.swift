@@ -44,7 +44,7 @@ struct ModelsView: View {
                     tests(o)
                     group("Works on this Mac", ["good", "slow"], o)
                     vision(o.vision, alone: o.quicker.isEmpty)
-                    HelpersSection(here: o.helpers, blocked: store.state?.internet.blocked ?? false, busy: store.state?.trials.running ?? false, downloading: store.state?.download.id,
+                    HelpersSection(here: o.helpers, live: store.state?.model.helping, blocked: store.state?.internet.blocked ?? false, busy: store.state?.trials.running ?? false, downloading: store.state?.download.id,
                                    find: { let r: HelperOffers = try await store.call("find-helpers"); return r.helpers }, send: { await store.send($0, $1); await load() })
                     downloads(o)
                     group("Over your memory limit", ["big"], o)

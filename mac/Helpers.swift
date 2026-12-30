@@ -4,10 +4,13 @@ import SwiftUI
 // Their ids are not just the model, because the list has a row for the model itself, and of two rows with one id only one is shown.
 struct HelperHere: Decodable, Identifiable { var model: String, name: String, sizeGB: Double, page: String, on: Bool, without: Double?, with: Double?, problem: String; var id: String { "helper:" + model } }
 struct HelperOffer: Decodable, Identifiable { var model: String, name: String, by: String, sizeGB: Double, page: String, blocked: String; var id: String { "offer:" + model } }
+// The model that is loaded now, and whether its helper is at work.
+struct HelperLive: Decodable { var model: String, running: Bool, guessed: Int, right: Int }
 struct HelperOffers: Decodable { var helpers: [HelperOffer] }
 
 struct HelpersSection: View {
     var here: [HelperHere]
+    var live: HelperLive?
     var blocked: Bool, busy: Bool, downloading: String?
     var find: () async throws -> [HelperOffer]
     var send: (String, [String: Any]) async -> Void
@@ -24,7 +27,7 @@ struct HelpersSection: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Helper for \(h.name)").fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                         Text(result(h)).font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
-                        Label(state(h), systemImage: h.on ? "checkmark.circle.fill" : "circle.slash").font(.callout).foregroundStyle(h.on ? Color.green : .secondary).fixedSize(horizontal: false, vertical: true)
+                        Label(state(h), systemImage: live?.model == h.model && live?.running == true ? "bolt.circle.fill" : h.on ? "checkmark.circle.fill" : "circle.slash").font(.callout).foregroundStyle(h.on ? Color.green : .secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Toggle("Use", isOn: Binding(get: { h.on }, set: { v in Task { await send("use-helper", ["model": h.model, "on": v]) } })).toggleStyle(.switch).labelsHidden().accessibilityLabel("Use the helper for \(h.name)")
@@ -62,7 +65,14 @@ struct HelpersSection: View {
         return "\(size(h.sizeGB)). \(n(b)) tokens per second with it, \(n(a)) without. " + (b > a * 1.05 ? "It helps" : b < a * 0.95 ? "It slows this model down" : "It makes no difference")
     }
     private func state(_ h: HelperHere) -> String {
-        if h.on { return "On. \(h.name) uses it from the next time it loads" }
+        if let l = live, l.model == h.model {
+            if l.running {
+                let how = l.guessed > 0 ? " It guessed \(l.guessed.formatted()) words since the model loaded, and \(Int((Double(l.right) / Double(l.guessed) * 100).rounded()))% were right" : " It starts guessing with the next answer"
+                return (h.on ? "Running now." : "Running until the model loads again, then off.") + how
+            }
+            if h.on { return "On, but not running yet. The model was loaded without it, and uses it when it loads again" }
+        }
+        if h.on { return "On. It starts together with the model" }
         if let a = h.without, let b = h.with { return b < a * 0.95 ? "Off, because it is slower with it. You can still switch it on" : b > a * 1.05 ? "Off, because you switched it off" : "Off, because it is no faster with it. You can still switch it on" }
         return h.problem.isEmpty ? "Off until it is measured. Press Measure, or switch it on" : "Off"
     }

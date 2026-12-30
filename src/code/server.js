@@ -57,7 +57,7 @@ arrived.tell = async (dir, what) => {
 };
 const api = {
   'GET state': () => ({
-    model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '' },
+    model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '', helping: stats.helping },
     server: settings.server ? { url: settings.server.url, name: settings.server.name, context: settings.server.context, sees: !!settings.server.sees, inUse: isRemote(modelPath()) } : null, internet: internet(),
     caffeine: awake(), download, trials, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
     room: isRemote(modelPath()) ? { baseGB: 0, perToken: 0, most: roomOf() } : at(maxMemoryGB) ? { baseGB: 0, perToken: 0, most: at(settings.memoryCapGB) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext },

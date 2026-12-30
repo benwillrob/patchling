@@ -16,7 +16,7 @@ import { gatherer, tidy } from './labels.js';
 import { forced, helperFor } from './helpers.js';
 
 let stopReason = '', loaded = '', proc = null, port = 0, ready = null, idleTimer = null, busy = 0;
-export const stats = { state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
+export const stats = { helping: null, state: 'unloaded', memoryGB: 0, peakGB: 0, capHits: 0, tokensPerSecond: 0, gpu: null, cpu: null, otherGPU: null, onGPU: null };
 const noUsage = { gpu: null, cpu: null, otherGPU: null };
 
 let stepPeak = 0;
@@ -81,6 +81,7 @@ main()`;
   const template = gguf ? '' : switchable(templateOf(model));
   sameText = !!template && keepsThinking(template);
   const helper = gguf && (forced.to || !alone.has(model)) ? helperFor(model) : null;
+  stats.helping = { model, running: !!helper, guessed: 0, right: 0 }; // so the app can show that a helper is at work, and how well
   const p = gguf ? spawn('/usr/bin/nice', ['-n', '10', 'llama-server', '-m', model, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-webui', '--jinja',
     '-c', String(context + 5000), '-np', '1', '-ngl', '999', '-fit', 'off', '-cram', '256', ...(diskArgs(model, !!helper) || ['-lm', 'none']), ...(eyes || ['--no-mmproj']), '-lv', '4', ...(helper?.args || [])], { stdio: ['ignore', log, log] })
     : spawn('/usr/bin/nice', ['-n', '10', interpreter(), '-c', boot, '--model', model, '--host', '127.0.0.1', '--port', String(port),
@@ -90,7 +91,7 @@ main()`;
   p.mappedGB = gguf && diskArgs(model) ? weightsGB(model) : 0; // macOS leaves a mapped file out of what a program uses
   proc = p;
   p.on('error', () => {});
-  p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; give(); } });
+  p.on('exit', () => { if (proc === p) { proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.onGPU = null; stats.helping = null; give(); } });
   watch(p); watchUsage(p);
   for (let i = 0; i < 240; i++) {
     // It ended by itself, not because someone stopped it: the helper may be to blame, so try once without.
@@ -131,7 +132,7 @@ async function watch(p) {
 
 export function unload() {
   clearTimeout(idleTimer);
-  const p = proc; proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0;
+  const p = proc; proc = null; ready = null; stats.state = 'unloaded'; stats.memoryGB = 0; stats.helping = null;
   p?.kill('SIGKILL'); give();
 }
 
@@ -156,6 +157,7 @@ export async function chat(messages, tools, { signal, maxTokens = 3000, think = 
     const send = () => post({ messages: sameText ? asSeen(messages) : messages, tools, ...(choice && { tool_choice: choice }), max_tokens: maxTokens, temperature, seed, top_p: 0.95, top_k: 20, chat_template_kwargs: { enable_thinking: think, ...effort(model, think), ...(sameText && { preserve_thinking: true }) } }, signal, onDelta);
     const r = await send().catch((e) => { if (picky.has(model) || signal?.aborted || !/reasoning.?effort/i.test(e.message)) throw e; picky.add(model); return send(); });
     stats.tokensPerSecond = Math.round((r.usage.completion_tokens / Math.max(0.5, (awakeMs() - t) / 1000)) * 10) / 10;
+    if (stats.helping?.running && r.timings?.draft_n > 0) { stats.helping.guessed += r.timings.draft_n; stats.helping.right += r.timings.draft_n_accepted || 0; }
     return { message: tidy(r.choices[0].message), finish: r.choices[0].finish_reason, usage: r.usage, seconds: (awakeMs() - t) / 1000, peakGB: Math.max(stepPeak, stats.memoryGB) };
   } catch (e) {
     // llama.cpp stops writing as soon as a streamed answer is hung up on, so it can stay loaded.
@@ -200,11 +202,11 @@ process.on('exit', () => proc?.kill('SIGKILL'));
 
 // Puts a streamed answer together again, and passes each new bit on as it arrives.
 export async function gather(res, onDelta) {
-  const m = { role: 'assistant', content: '' }, calls = [], sorted = gatherer((d) => onDelta(d)); let rest = '', finish = null, usage = null;
+  const m = { role: 'assistant', content: '' }, calls = [], sorted = gatherer((d) => onDelta(d)); let rest = '', finish = null, usage = null, timings = null;
   const line = (l) => {
     if (!l.startsWith('data:')) return; const text = l.slice(5).trim(); if (!text || text === '[DONE]') return;
     const j = JSON.parse(text); if (j.error) throw new Error('Model error: ' + String(j.error.message || JSON.stringify(j.error)).slice(0, 300));
-    if (j.usage) usage = j.usage;
+    if (j.usage) usage = j.usage; if (j.timings) timings = j.timings;
     const c = j.choices?.[0]; if (!c) return; if (c.finish_reason) finish = c.finish_reason;
     const d = c.delta || {}, thought = d.reasoning_content ?? d.reasoning;
     if (thought) { m.reasoning_content = (m.reasoning_content || '') + thought; onDelta({ thought }); }
@@ -221,5 +223,5 @@ export async function gather(res, onDelta) {
   if (!finish) throw new Error('The model stopped in the middle of its answer.');
   const said = sorted.end(); m.content = said.content; if (said.thought) m.reasoning_content = [m.reasoning_content, said.thought].filter(Boolean).join('\n\n');
   const own = calls.filter(Boolean), real = own.length ? own : said.calls; if (real.length) m.tool_calls = real.map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
-  return { choices: [{ message: m, finish_reason: finish }], usage: usage || { prompt_tokens: 0, completion_tokens: 0 } };
+  return { choices: [{ message: m, finish_reason: finish }], usage: usage || { prompt_tokens: 0, completion_tokens: 0 }, ...(timings && { timings }) };
 }

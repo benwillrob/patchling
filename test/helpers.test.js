@@ -44,3 +44,8 @@ test('one is found at the publishers, checked, and put in its place', async () =
   } finally { hub.close(); hub.closeAllConnections(); }
 });
 test('helpers are not models themselves', () => { for (const f of ['dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf', 'mtp-Qwen4-35B-A3B-Q4_K.gguf']) fs.writeFileSync(path.join(dir, f), 'x'); assert.deepEqual(inspectFolder(dir, 'm', 'x').map((x) => x.name), ['Muse-Glimmer-1.5-30B-INT4-Q4_K']); });
+
+test('how well a helper guesses is read from the answer', async () => {
+  const { gather } = await import('../src/model.js'), { Readable } = await import('node:stream'), line = (x) => `data: ${JSON.stringify(x)}\n`;
+  const r = await gather(Readable.from([line({ choices: [{ delta: { content: 'hi' }, finish_reason: 'stop' }] }), line({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 2 }, timings: { draft_n: 10, draft_n_accepted: 6 } })]), () => {}); assert.equal(r.timings.draft_n_accepted, 6); assert.equal(r.choices[0].message.content, 'hi');
+});

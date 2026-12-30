@@ -30,7 +30,7 @@ struct Repo: Decodable, Identifiable, Hashable { var name: String, issues: Int, 
 struct Issue: Decodable, Identifiable { var number: Int, title: String; var id: Int { number } }
 struct RepoOptions: Decodable { var watch: Bool?, setup: String?, test: String? }
 struct ServerState: Decodable {
-    struct Model: Decodable { var state: String, memoryGB: Double, peakGB: Double, name: String, id: String, gpu: Double?, cpu: Double?, otherGPU: Double?, onGPU: Double?
+    struct Model: Decodable { var state: String, memoryGB: Double, peakGB: Double, name: String, id: String, gpu: Double?, cpu: Double?, otherGPU: Double?, onGPU: Double?, helping: HelperLive?
         // Same wording as `ollama ps`.
         var processor: String? {
             guard let g = onGPU else { return nil }

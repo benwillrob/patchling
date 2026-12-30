@@ -43,7 +43,7 @@ struct ModelsView: View {
                 List {
                     Section { advice(o).padding(.vertical, 8) } header: { Text("\(o.chip), \(o.memoryGB) GB memory") }
                     benchmark(o)
-                    HelpersSection(here: o.helpers, blocked: false, busy: (store.state?.bench.running ?? false) || store.state?.worker.current != nil, downloading: store.state?.download.id,
+                    HelpersSection(here: o.helpers, live: store.state?.model.helping, blocked: false, busy: (store.state?.bench.running ?? false) || store.state?.worker.current != nil, downloading: store.state?.download.id,
                                    find: { let r: HelperOffers = try await store.call("find-helpers"); return r.helpers },
                                    send: { path, body in await store.send(path, path == "get-helper" ? body.merging(["token": HuggingFaceKey.read() ?? ""]) { a, _ in a } : body); await load() })
                     faster(o)
