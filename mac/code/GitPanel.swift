@@ -22,6 +22,7 @@ struct HubRepo: Decodable, Identifiable, Equatable { var name: String, `private`
 // Git for the folder of this chat: what changed, committing, branches, and what is on GitHub.
 struct GitPanel: View {
     var store: Store, folder: String, chat: String, busy: Bool
+    var close: (() -> Void)? // when it covers the chat
     @State private var git: GitState?
     @State private var pull: PullState?
     @State private var left: Set<String> = [] // changes that do not go into the commit
@@ -43,6 +44,7 @@ struct GitPanel: View {
 
     var body: some View {
         Form {
+            if let close { Button("Back to Chat", systemImage: "chevron.left", action: close).buttonStyle(.link) }
             if let g = git {
                 if g.uses { top(g); if !working.isEmpty || !said.isEmpty || !problem.isEmpty { news }; changes(g); online(g); history(g) } else { none; if !working.isEmpty || !problem.isEmpty { news } }
             } else { ProgressView().frame(maxWidth: .infinity) }

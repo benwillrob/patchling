@@ -73,10 +73,10 @@ struct Sidebar: View {
         }
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
-                Menu("Open", systemImage: "folder.badge.plus") {
+                Menu("Open") {
                     Button("Folder on This Mac…") { store.openFolder() }
                     Button("From GitHub…") { store.cloning = true }.disabled(store.state?.internet.blocked != false)
-                }.labelStyle(.titleAndIcon).menuStyle(.button).buttonStyle(.glass).fixedSize().disabled(store.state == nil)
+                }.menuStyle(.button).buttonStyle(.glass).fixedSize().disabled(store.state == nil)
                 Text(store.statusText).lineLimit(2).font(.callout).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 12)
         }
@@ -132,7 +132,7 @@ struct ChatView: View {
             if !(gitPanel && narrow) { talk }
             if gitPanel, let f = chat?.folder {
                 if !narrow { Divider() }
-                GitPanel(store: store, folder: f, chat: id, busy: store.chats.contains { $0.folder == f && $0.status != "idle" }).frame(width: narrow ? nil : 320)
+                GitPanel(store: store, folder: f, chat: id, busy: store.chats.contains { $0.folder == f && $0.status != "idle" }, close: narrow ? { gitPanel = false } : nil).frame(width: narrow ? nil : 320)
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
