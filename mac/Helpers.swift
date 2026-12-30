@@ -29,7 +29,7 @@ struct HelpersSection: View {
                         Text(result(h)).font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                         if h.byItself { own }
                         if h.on, h.without == nil { Label("Not measured, so it may be slowing the model down. Press Measure to find out", systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-                        Label(state(h), systemImage: live?.model == h.model && live?.running == true ? "bolt.circle.fill" : h.on ? "checkmark.circle.fill" : "circle.slash").font(.callout).foregroundStyle(h.on ? Color.green : .secondary).fixedSize(horizontal: false, vertical: true)
+                        Label(state(h), systemImage: live?.model == h.model && live?.running == true ? "bolt.circle.fill" : h.on ? "checkmark.circle.fill" : "circle.slash").font(.callout).foregroundStyle(!h.on ? Color.secondary : helps(h) ? .green : .orange).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Toggle("Use", isOn: Binding(get: { h.on }, set: { v in Task { await send("use-helper", ["model": h.model, "on": v]) } })).toggleStyle(.switch).labelsHidden().accessibilityLabel("Use the helper for \(h.name)")
@@ -60,6 +60,7 @@ struct HelpersSection: View {
             }.padding(.vertical, 5)
         } header: { Text("Helper models") }
     }
+    private func helps(_ h: HelperHere) -> Bool { if let a = h.without, let b = h.with { return b > a } else { return false } }
     private var own: some View { Text("This model already guesses ahead by itself. A helper takes the place of that, and can be slower").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
     private func size(_ gb: Double) -> String { "\(gb.formatted(.number.precision(.fractionLength(1)))) GB" }
     private func result(_ h: HelperHere) -> String {
