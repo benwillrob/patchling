@@ -28,18 +28,27 @@ async function start(id, { repo, tmp, hide, web, may }) {
   b.end = (why) => { if (b.dead) return; b.dead = why; for (const w of waiting.values()) w.no(new Error(why)); waiting.clear(); if (open.get(id) === b) open.delete(id); clearTimeout(b.timer); way?.close(); p.kill('SIGKILL'); for (const s of [p.stdio[3], p.stdio[4]]) s?.destroy(); };
   p.on('error', () => b.end('The browser could not start.')); p.on('exit', () => { b.end('The browser stopped.'); setTimeout(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }), 300).unref(); });
   for (const s of [p.stdio[3], p.stdio[4]]) s.on('error', () => b.end('The browser stopped.'));
-  b.send = (method, params = {}, ms = 15000) => new Promise((yes, no) => {
+  b.send = (method, params = {}, ms = 15000, session = b.session) => new Promise((yes, no) => {
     if (b.dead) return no(new Error(b.dead)); const i = ++n, t = setTimeout(() => { waiting.delete(i); no(new Error('The page does not answer. It may be stuck in an endless loop.')); }, ms);
-    waiting.set(i, { yes: (x) => { clearTimeout(t); yes(x); }, no: (e) => { clearTimeout(t); no(e); } }); p.stdio[3].write(`${JSON.stringify({ id: i, method, params, ...(b.session && { sessionId: b.session }) })}\0`);
+    waiting.set(i, { yes: (x) => { clearTimeout(t); yes(x); }, no: (e) => { clearTimeout(t); no(e); } }); p.stdio[3].write(`${JSON.stringify({ id: i, method, params, ...(session && { sessionId: session }) })}\0`);
   });
+  const watch = async (s) => { await b.send('Fetch.enable', { handleAuthRequests: true, patterns: [{ urlPattern: '*' }] }, 15000, s); await b.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'iframe' }] }, 15000, s); };
   const hear = (m) => {
     if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); return m.error ? w?.no(new Error(m.error.message)) : w?.yes(m.result); }
-    // Online, each request is held until it is let through, because that is the only way to hand Chrome the password.
+    const tell = (method, params) => b.send(method, params, 15000, m.sessionId).catch(() => {});
+    // Online, each request is held until it is let through. That is how Chrome gets the password, and how a website is noticed:
+    // one that takes over the page ends its way to servers on this Mac, and one in a frame of a page that has that way stays shut.
     if (m.method === 'Fetch.requestPaused') {
-      if (m.params.resourceType === 'Document' && m.params.frameId === b.page && !own(m.params.request.url)) way.local = false; // a website takes over
-      return void b.send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {});
+      const { requestId, resourceType, frameId, request } = m.params, site = !own(request.url); try { way.asked.add(new URL(request.url).hostname.toLowerCase()); } catch {}
+      if (resourceType === 'Document' && site) {
+        if (frameId === b.page) { b.away = true; way.leave(); }
+        else if (way.local) { b.said.push(clip(`Note: the website ${request.url} was not shown in its frame. This browser shows no websites inside a page of the project, because they could reach servers on this Mac. In a normal browser it does show.`, 500)); return void tell('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); }
+      }
+      return void tell('Fetch.continueRequest', { requestId });
     }
-    if (m.method === 'Fetch.authRequired') return void b.send('Fetch.continueWithAuth', { requestId: m.params.requestId, authChallengeResponse: way && m.params.authChallenge.source === 'Proxy' ? { response: 'ProvideCredentials', username: way.user, password: way.pass } : { response: 'CancelAuth' } }).catch(() => {});
+    // A frame from somewhere else is a page of its own to Chrome. It waits until its requests are watched too.
+    if (m.method === 'Target.attachedToTarget') { const s = m.params.sessionId; if (s === b.session || !b.session) return; return void watch(s).catch(() => {}).then(() => b.send('Runtime.runIfWaitingForDebugger', {}, 15000, s)).catch(() => {}); }
+    if (m.method === 'Fetch.authRequired') return void tell('Fetch.continueWithAuth', { requestId: m.params.requestId, authChallengeResponse: way && m.params.authChallenge.source === 'Proxy' ? { response: 'ProvideCredentials', username: way.user, password: way.pass } : { response: 'CancelAuth' } });
     const x = m.params, at = (f) => (f?.url ? ` (${f.url.split('/').at(-1) || f.url}:${f.lineNumber + 1})` : ''), say = (t) => { if (b.said.length < 40) b.said.push(clip(t, 400)); };
     if (m.method === 'Runtime.consoleAPICalled') say(`${x.type}: ${x.args.map((a) => a.value ?? a.description ?? a.type).join(' ')}${at(x.stackTrace?.callFrames[0])}`);
     if (m.method === 'Runtime.exceptionThrown') { const d = x.exceptionDetails; say(`error: ${(d.exception?.description || d.text).split('\n')[0]}${at(d)}`); }
@@ -49,7 +58,7 @@ async function start(id, { repo, tmp, hide, web, may }) {
   p.stdio[4].on('data', (d) => { for (let i; (i = d.indexOf(0)) >= 0; d = d.subarray(i + 1)) { const s = Buffer.concat([...left, d.subarray(0, i)]).toString(); left = []; try { hear(JSON.parse(s)); } catch {} } if (d.length) left.push(d); });
   try {
     const { targetInfos } = await b.send('Target.getTargets'), page = targetInfos.find((t) => t.type === 'page')?.targetId || (await b.send('Target.createTarget', { url: 'about:blank' })).targetId;
-    b.page = page; b.way = way; b.session = (await b.send('Target.attachToTarget', { targetId: page, flatten: true })).sessionId; for (const d of ['Page', 'Runtime', 'Log']) await b.send(`${d}.enable`); if (way) await b.send('Fetch.enable', { handleAuthRequests: true, patterns: [{ urlPattern: '*' }] });
+    b.page = page; b.way = way; b.session = (await b.send('Target.attachToTarget', { targetId: page, flatten: true })).sessionId; for (const d of ['Page', 'Runtime', 'Log']) await b.send(`${d}.enable`); if (way) await watch(b.session);
   } catch (e) { b.end(e.message); throw e; }
   open.set(id, b); return b;
 }
@@ -86,6 +95,7 @@ export async function shot(id) { const b = open.get(id); if (!b) throw new Error
 // One step. `url` and `web`, whether it may go online, are only there to open a page.
 export async function step(id, { act, url, number, text }, { repo, tmp, hide, signal, web = false, may }) {
   let b = open.get(id); if (b && (b.hide !== JSON.stringify(hide || []) || (act === 'open' && b.web !== !!web))) { closeBrowser(id); b = null; } // the rules changed
+  if (b?.away && act === 'open' && own(url)) { closeBrowser(id); b = null; } // something of a website could still be running in it
   if (!b) { if (act !== 'open') throw new Error('No page is open. Open one first: do "open", with the page as text.'); b = await start(id, { repo, tmp, hide, web, may }); }
   clearTimeout(b.timer); const stop = () => closeBrowser(id); signal?.addEventListener('abort', stop, { once: true });
   try {

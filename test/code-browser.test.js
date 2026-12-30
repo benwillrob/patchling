@@ -54,6 +54,15 @@ test('a website cannot reach servers on this Mac, and a page of the project can'
     assert.match(local, /Local[^]*FINE/); assert.match(page, /Evil/); assert.doesNotMatch(inside, /Local/); assert.match(back, /mine/); assert.match(over, /Evil/); assert.deepEqual(got.filter((x) => /bad/.test(x)), []);
   } finally { for (const s of [mine, evil]) { s.close(); s.closeAllConnections(); } }
 });
+test('a website in a frame of a project page cannot reach servers on this Mac', { skip }, async () => {
+  online(); const got = []; let away = ''; const mine = http.createServer((q, r) => { got.push(q.url); r.setHeader('access-control-allow-origin', '*'); r.setHeader('content-type', 'text/html'); if (q.url === '/hop') return r.writeHead(302, { location: away }).end(); r.end(`<h1>Local</h1><iframe src="${away}?deep"></iframe>`); }); await new Promise((ok) => mine.listen(0, '127.0.0.1', ok)); const port = mine.address().port, seen = [];
+  const evil = http.createServer((q, r) => { seen.push(q.url); r.setHeader('content-type', 'text/html'); r.end(`<h1>Evil</h1><img src="http://127.0.0.1:${port}/bad1"><script>fetch('http://localhost:${port}/bad2', { mode: 'no-cors' }).catch(() => {});</script>`); }); await new Promise((ok) => evil.listen(0, '127.0.0.1', ok)); away = `http://evil.test:${evil.address().port}/`;
+  try {
+    const [, c] = auto('frames', { 'a.html': `<body>mine<iframe src="${away}?plain"></iframe><object data="${away}?object" type="text/html"></object><embed src="${away}?embed" type="text/html"><iframe src="http://localhost:${port}/hop"></iframe><iframe src="http://localhost:${port}/in"></iframe><iframe srcdoc='<iframe src="${away}?doc"></iframe>'></iframe><script>fetch('http://localhost:${port}/ok').then(() => document.body.append('FINE'))</script></body>` });
+    const [page] = await steps(c, { do: 'open', text: 'a.html' }, { do: 'wait', text: '1' });
+    assert.match(page, /mine[^]*FINE/); assert.match(page, /was not shown in its frame/); assert.ok(got.includes('/ok') && got.includes('/in') && got.includes('/hop')); assert.deepEqual(got.filter((x) => /bad/.test(x)), []); assert.deepEqual(seen, []);
+  } finally { for (const s of [mine, evil]) { s.close(); s.closeAllConnections(); } }
+});
 test('no other program gets out the way of the browser, and it never leads to this Mac', async () => {
   names.resolve = real; hits.length = 0; const w = await openWay(), use = (target, auth, method = 'GET') => new Promise((ok) => http.request({ host: '127.0.0.1', port: w.port, method, path: target, headers: auth ? { 'proxy-authorization': `Basic ${Buffer.from(auth).toString('base64')}` } : {} }).on('response', (r) => { r.resume(); ok(r.statusCode); }).on('connect', (r, s) => { s.destroy(); ok(r.statusCode); }).on('error', () => ok(0)).end()), local = `127.0.0.1:${site.address().port}`, key = `${w.user}:${w.pass}`;
   assert.equal(await use(`http://${local}/`), 407); assert.equal(await use(local, '', 'CONNECT'), 407); assert.equal(await use(local, 'patchling:wrong', 'CONNECT'), 407);
