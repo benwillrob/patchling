@@ -1,12 +1,13 @@
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
-import { settings } from './config.js';
+import { settings, saveSettings } from './config.js';
 import { afterAwake } from './awake.js';
 
 // A model on a team's own server instead of on this Mac. The server speaks the OpenAI format, as vLLM, SGLang and
 // llama.cpp all do. Such a model is called "server:NAME" wherever a local one has its path.
 const MARK = 'server:', REPLY = 5000, MOST = 131072; // tokens kept free for the answer, as for a local model, and the longest a chat gets, because all share the server's memory
+export const allow = { server: () => {} }; // Patchling Code asks its rules here, see policy.js
 export const isRemote = (model) => String(model || '').startsWith(MARK);
 export const idOf = (name) => MARK + name;
 export const roomOf = () => Math.max(4000, (settings.server?.context || 32000) - REPLY);
@@ -58,9 +59,9 @@ function call(server, path, body, { signal, gather, onDelta, wait = 10 * 60000 }
 // Asks a server what it runs, and tries what a chat needs, so a wrong setup shows now and not in the middle of the work.
 const DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAE0lEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC';
 export async function inspect(url, key = '', want = '') {
-  const server = { url: address(url), key }, all = (await call(server, '/v1/models', null, { wait: 20000 })).data;
+  const server = { url: address(url), key }; allow.server(server.url); const all = (await call(server, '/v1/models', null, { wait: 20000 })).data;
   if (!Array.isArray(all) || !all.length) throw new Error('That server has no model running.');
-  const names = all.map((m) => m.id), m = want ? all.find((x) => x.id === want) : all.length === 1 && all[0]; if (!m) throw new Error(`Say which model, after the key. It has: ${names.join(', ')}.`);
+  const names = all.map((m) => m.id), m = want ? all.find((x) => x.id === want) : all.length === 1 && all[0]; if (!m) throw wrong(`Say which model, after the key. It has: ${names.join(', ')}.`, { names });
   const ask = (more) => call(server, '/v1/chat/completions', { model: m.id, max_tokens: 600, temperature: 0, ...more }, { wait: 120000 });
   const tool = { type: 'function', function: { name: 'read_file', description: 'Read a file.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } };
   const r = await ask({ messages: [{ role: 'user', content: 'Read the file notes.txt with the tool.' }], tools: [tool] });
@@ -69,9 +70,15 @@ export async function inspect(url, key = '', want = '') {
   return { ...server, name: m.id, context: Math.min(MOST, m.max_model_len || m.meta?.n_ctx || 32000), sees };
 }
 
+export async function join(url, key, want) {
+  const s = await inspect(url, key, want); saveSettings({ server: s }); pickRemote(); return s;
+}
+export function pickRemote() { const s = settings.server; if (!s) throw new Error('No team server is set up.'); allow.server(s.url); saveSettings({ ...(!isRemote(settings.model) && { before: { model: settings.model, modelName: settings.modelName } }), model: idOf(s.name), modelName: `${s.name} (team server)` }); }
+export function leave() { saveSettings({ ...(isRemote(settings.model) && { model: settings.before?.model || '', modelName: settings.before?.modelName || '' }), server: null, before: null }); }
+
 const plain = new Set(); // models that do not know the setting for thinking
 export async function remoteChat(messages, tools, { signal, maxTokens, think, model, onDelta, choice, temperature, seed }, gather) {
-  const server = settings.server, name = model.slice(MARK.length); if (!server?.url) throw wrong('No team server is set up. Add one with /server.', { broken: true });
+  const server = settings.server, name = model.slice(MARK.length); if (!server?.url) throw wrong('No team server is set up. Add one with /server.', { broken: true }); allow.server(server.url);
   // Newer servers call a message's thinking "reasoning", older ones "reasoning_content".
   const sent = messages.map((m) => (m.reasoning_content ? { ...m, reasoning: m.reasoning_content } : m));
   const send = () => call(server, '/v1/chat/completions', { model: name, messages: sent, ...(tools?.length && { tools, ...(choice && { tool_choice: choice }) }), max_tokens: maxTokens, temperature, seed, top_p: 0.95, top_k: 20,

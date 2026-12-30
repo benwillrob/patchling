@@ -12,6 +12,7 @@ import { runIn } from '../sandbox.js';
 import { syntaxCheck } from '../rewrite.js';
 import { budget, learned, room } from './room.js';
 import { isRemote } from '../remote.js';
+import { needOnline, online, OFF } from './policy.js';
 import { checkFolder, listFiles, search, about, mentioned, person } from './project.js';
 import { plan, write, remember, undo as putBack } from './edits.js';
 import { decide, MODES, INSTALLS, WINDOWS } from './rules.js';
@@ -68,7 +69,11 @@ const alone = (c) => top(c).mode === 'auto';
 const ALONE = '- The person lets you work alone and does not want to be asked anything. Never ask for permission, a confirmation or a choice, and never end with an offer such as "Would you like me to". If something is unclear, take the most sensible meaning, do the whole job now, and say in one sentence at the end what you chose.';
 export const NOBODY = 'Nobody answers while you work alone. Take the most sensible choice yourself, go on, and say at the end what you chose.';
 const unasked = (text) => text.replace('- If the request can mean two very different things, ask with ask_person.', ALONE).replace('; the person is asked first.', '.').replace(' The person is asked, so just call them', ' Just call them').replace(' The person is asked first.', '');
-const rulesFor = (c) => (alone(c) && !c.system ? unasked(told(c)) : told(c));
+const rulesFor = (c) => { const t = alone(c) && !c.system ? unasked(told(c)) : told(c); return online() ? t : `${shut(t)}\n- ${CUT}`; };
+const CUT = `${OFF} Nothing can be downloaded, installed or looked up, so work with what is there. If something is missing, say exactly what the person has to install.`;
+// The advice to install something, for when nothing can be.
+const advice = (t) => (online() ? t : t.replace(/(?:Before you run the project or its tests, )?install (?:them|it) with run(?:, internet set to true)?: [^\n]*/gi, 'It cannot be installed now, so tell the person.'));
+const shut = (t) => t.replace(/ To install or download, set internet to true[;.][^\n]*/, '').replace(/\n- If something the project needs is not installed, install it[^\n]*/, '').replace(/ If you need another one, install it with run: brew install NAME\.( The person is asked first\.)?/, '');
 const told = (c) => c.system || `${noList.has(using(c)) ? RULES.replace(LIST, '') : RULES}${able(c)}\n${sight()}\n- Programs on this Mac that you can use: ${onThisMac().join(', ')}.${c.trial ? '' : ' If you need another one, install it with run: brew install NAME. The person is asked first.'}` + (STYLES[settings.style] && !c.trial ? `\n- ${STYLES[settings.style]}` : '');
 export const BUILD = '[Planning is over. You can change files and run commands again.]';
 const PLANNING = '[Planning only: nothing can be changed and no command can be run now. Look at the code you need, then answer with a short numbered plan and stop.]';
@@ -90,7 +95,9 @@ const [SKILL, MCP] = MORE.slice(-2);
 // Small models can stumble over the to-do list, because it is a list inside a list, and then write all they do as text. Such
 // a model goes on without it.
 const noList = new Set(), LIST = '\n- For work with three or more steps, keep a list with todo. The person follows your work on it, so tick a step off with todo the moment it is finished, such as done: [1].';
-const toolsFor = (c) => toolsOf(c).filter((t) => (t.function.name !== 'todo' || !noList.has(using(c))) && (t.function.name !== 'ask_person' || !alone(c)));
+const toolsFor = (c) => (online() ? toolsOf(c) : toolsOf(c).filter((t) => !LEAVES.includes(t.function.name)).map(local)).filter((t) => (t.function.name !== 'todo' || !noList.has(using(c))) && (t.function.name !== 'ask_person' || !alone(c)));
+// Without internet, what needs it is not offered, so the model does not lose steps on it.
+const LEAVES = ['web_search', 'web_fetch', 'mcp', 'computer'], local = (t) => { if (t.function.name !== 'run') return t; const { internet, ...properties } = t.function.parameters.properties; return { ...t, function: { ...t.function, parameters: { ...t.function.parameters, properties } } }; };
 const toolsOf = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : []), ...(!c.parent && seeing() ? [seeing()] : []), ...(!c.parent && canOpen() ? [BROWSER] : [])]);
 
 // ---- What the person sees. Each thing in the chat has a number, and a version that goes up when it changes.
@@ -220,10 +227,10 @@ async function opening(c) {
   const files = await listFiles(c.folder), out = [await about(c.folder)], own = skills(c.folder), help = agents(c.folder); c.has = {};
   const shape = map(c.folder, files, { about: c.request || '', focus: mentioned(c.request || '', files), max: Math.min(5000, Math.max(1500, budget(using(c)) / 5)) }); if (shape) out.push(`Most used code, with line numbers:\n${shape}`);
   if (!c.parent) {
-    if (!c.trial) { const lack = tell(await needs(c.folder, tmpOf(c), c.live.abort?.signal)); if (lack) out.push(lack); }
+    if (!c.trial) { const lack = tell(await needs(c.folder, tmpOf(c), c.live.abort?.signal)); if (lack) out.push(advice(lack)); }
     if (own.length) { c.has.skills = true; out.push(`Skills you can load with the skill tool when they fit:\n${clip(own.map((x) => `- ${x.name}: ${x.note.slice(0, 140)}`).join('\n'), 1800)}`); }
     if (help.length) out.push(`Special helpers for the agent tool:\n${clip(help.map((x) => `- ${x.name}: ${x.note.slice(0, 140)}`).join('\n'), 1200)}`);
-    const got = await Promise.all((c.cfg?.servers || []).map((x) => connect(x, c.folder).then((s) => `${x.name}:\n${s.tools.map((t) => `- ${aboutTool(t)}`).join('\n')}`, (e) => { put(c, { kind: 'note', text: `The MCP server ${x.name} did not start: ${e.message}` }); return ''; })));
+    const got = await Promise.all((online() ? c.cfg?.servers || [] : []).map((x) => connect(x, c.folder).then((s) => `${x.name}:\n${s.tools.map((t) => `- ${aboutTool(t)}`).join('\n')}`, (e) => { put(c, { kind: 'note', text: `The MCP server ${x.name} did not start: ${e.message}` }); return ''; })));
     if (got.some(Boolean)) { c.has.mcp = true; out.push(`Tools of MCP servers, for the mcp tool:\n${clip(got.filter(Boolean).join('\n'), 3500)}`); }
   }
   return out.join('\n\n');
@@ -541,6 +548,7 @@ export const always = (c, cmd) => saveSettings({ allowed: { ...settings.allowed,
 // Installs a program for the whole Mac. This runs outside the sandbox, so only plain names of programs are taken, and the
 // person is asked every time unless it works alone.
 async function program(c, name, a, before, said) {
+  needOnline();
   const cmd = a.command.trim(), names = programs(cmd), say = decide(top(c).mode, name, { command: cmd, internet: true }, [], c.cfg), item = put(c, { kind: 'tool', name, text: `$ ${cmd}`, state: 'running', internet: true });
   if (!names) { const text = 'Only this works, by itself in one command: brew install NAME'; touch(item, { state: 'failed', result: text }); return { text: `Error: ${text}` }; }
   const no = await permit(c, say === 'yes' && said === 'ask' ? 'ask' : say, item, { kind: 'internet', title: `Install ${names.join(', ')} on this Mac?`, command: cmd, options: ['Install'], note: 'Homebrew downloads it and installs it for your whole Mac, outside this project. To remove it later: brew uninstall.' }); if (no) return no;
@@ -564,6 +572,7 @@ async function command(c, name, a, { before, turnAt, files, hook: said }) {
   const typed = inside(String(a.command || '').trim(), c.folder), cmd = installs(typed, c.folder), install = isInstall(typed); if (!cmd) throw new Error('command is required.');
   // Installing always needs the internet, whether the model thought of it or not.
   const allowed = settings.allowed?.[c.folder] || [], no1 = decide(top(c).mode, name, a, allowed, c.cfg) === 'denied'; a = { ...a, command: cmd, install: install && plainInstall(typed), ...(install && { internet: true }) };
+  if (install) needOnline(); if (a.internet && !online()) a.internet = false; // it runs without, and its own error says what it missed
   if (a.internet && !install && offline(cmd)) a.internet = false;
   const dry = c.live.dry ??= new Set(); if (a.internet && !install && !dry.has(cmd) && tryDry(cmd)) { dry.add(cmd); a.internet = false; }
   const usual = no1 ? 'denied' : decide(top(c).mode, name, a, allowed, c.cfg), say = usual === 'ask' && said === 'allow' && !a.internet && !a.window ? 'trusted' : ['yes', 'trusted', 'look'].includes(usual) && said === 'ask' ? 'ask' : usual;
@@ -585,9 +594,9 @@ async function command(c, name, a, { before, turnAt, files, hook: said }) {
   if (!a.internet && say !== 'look' && await wantsWindow(c, cmd, r, files)) return openWindow(c, said === 'ask' ? 'ask' : '', cmd, item);
   // It may have changed files, so looking again is fine. Running the very same thing over and over is not.
   if (say !== 'look') for (const k of [...before.keys()]) if (!k.startsWith('run ')) before.delete(k);
-  const shut = /Operation not permitted|EPERM|Could not resolve host|ENOTFOUND|ECONNREFUSED/.test(r.out) && (r.code || dry.has(cmd)) ? '\n(Commands can only write in the project folder, and have no internet unless you set internet to true.)' : '';
+  const shut = /Operation not permitted|EPERM|Could not resolve host|ENOTFOUND|ECONNREFUSED/.test(r.out) && (r.code || dry.has(cmd)) ? `\n(Commands can only write in the project folder, and have no internet${online() ? ' unless you set internet to true' : `. ${CUT.slice(0, -1)}`}.)` : '';
   const cut = [-1, 134].includes(r.code) && !r.timedOut && !r.out.trim() ? '\n(It was ended from outside, without a message. If it opens a window, run it again with window set to true.)' : '';
-  const lack = r.code && !r.timedOut && !c.trial ? await lacking(r.out, c.folder, tmpOf(c), c.live.abort.signal) : '';
+  const lack = r.code && !r.timedOut && !c.trial ? advice(await lacking(r.out, c.folder, tmpOf(c), c.live.abort.signal)) : '';
   touch(item, { state: r.code === 0 ? 'done' : 'failed', result: (clip(r.out.trim(), 8000) || (r.code ? `It ended with code ${r.code}.` : 'It worked and printed nothing.')) + did });
   return { text: `exit code ${r.code}${r.timedOut ? ` (stopped after ${install ? 10 : 2} minutes)` : ''}\n${clip(r.out, Math.max(1500, Math.min(5000, (budget(using(c)) - size(c) - 1500) * 3)))}${lack ? `\n(${lack})` : shut}${cut}${did}` };
 }

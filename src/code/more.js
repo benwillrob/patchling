@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { settings, saveSettings, modelPath } from '../config.js';
+import { needOnline } from './policy.js';
 import { clip } from '../tools.js';
 import { budget } from './room.js';
 import { decide } from './rules.js';
@@ -65,12 +66,14 @@ export const more = {
   },
   agent: (c, a, at) => { if (c.parent) throw new Error('A helper cannot start another one.'); return helper(c, a, at); },
   async web_search(c, a, { signal }) {
+    needOnline();
     if (!a.query?.trim()) throw new Error('query is required.');
     const item = put(c, { kind: 'tool', name: 'web_search', text: label('web_search', a), state: 'running', internet: true });
     const no = await permit(c, decide(mode(c), 'web_search', { ...a, known: settings.sites?.includes('searches') }, [], c.cfg), item, { kind: 'internet', title: 'Search the web for this?', command: a.query, always: 'Always Allow Searches', note: 'These words are sent to DuckDuckGo. If it gives nothing, they are sent to Stack Overflow and Wikipedia.' }, () => site('searches')); if (no) return no;
     doing(c, item.text); return got(c, item, () => find(a.query, signal), signal);
   },
   async web_fetch(c, a, { signal }) {
+    needOnline();
     const url = checkUrl(String(a.url || '')), item = put(c, { kind: 'tool', name: 'web_fetch', text: label('web_fetch', { url: url.href }), state: 'running', internet: true });
     const no = await permit(c, decide(mode(c), 'web_fetch', { url: url.href, known: settings.sites?.includes(url.hostname) }, [], c.cfg), item, { kind: 'internet', title: 'Open this page?', command: url.href, always: `Always Allow ${url.hostname}`, note: 'The whole address is sent to that site.' }, () => site(url.hostname)); if (no) return no;
     doing(c, `Reading ${url.hostname}`); return got(c, item, () => page(url.href, signal, room(c)), signal);
@@ -91,6 +94,7 @@ export const more = {
     touch(item, { state: t.state === 'running' || t.code === 0 ? 'done' : 'failed', result: `Runs in the background as ${t.id}.\n${out}` }); return { text: `Started as ${t.id}. ${out}` };
   },
   async computer(c, a, { before, signal }) {
+    needOnline(); // another app, such as a browser, could send anything
     const steps = ['look', 'click', 'type', 'key', 'menu', 'scroll'], kind = steps.includes(a.do) ? a.do : 'look', app = await hands({ do: 'find', app: String(a.app || '') });
     const seen = (c.live.apps ||= {}), was = seen[app.id], n = Number.isInteger(+a.number) && a.number !== '' && a.number != null ? +a.number : null, thing = was?.items[n], name = thing?.label || (n ? `number ${n}` : ''), short = clip(String(a.text || ''), 60).split('\n')[0];
     const item = put(c, { kind: 'tool', name: 'computer', state: 'running', text: { look: `Look at ${app.name}`, click: `Click ${thing?.label ? `“${name}”` : name || 'something'} in ${app.name}`, type: `Type “${short}” in ${app.name}`, key: `Press ${short} in ${app.name}`, menu: `Menu ${short} in ${app.name}`, scroll: `Scroll ${/^(down|up|top|end|bottom|)$/i.test(short) ? short || 'down' : `to “${short}”`} in ${app.name}` }[kind] });

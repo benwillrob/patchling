@@ -6,7 +6,7 @@ Patchling Code can use a model that runs on a server of the company instead of o
 
 ## On each Mac
 
-In any chat:
+On the **Models** page, under **Team server**, type the address and the key and press **Connect**. Or in any chat:
 
     /server https://ai.company.com THE-KEY
 
@@ -38,9 +38,22 @@ An example, not tried on real hardware yet. For Qwen4-35B-A3B, from [vLLM's reci
 
 - Keep the server on the company network or VPN. Then Caddy needs a certificate of the company (`tls cert.pem key.pem`), because a public one cannot be fetched from there.
 
+## Blocking the internet
+
+**Block internet access** on the Models page (or `/internet off`) keeps Patchling Code offline in every mode, Work Alone too: no web pages or searches, no internet for commands, no installs or model downloads, no MCP servers and no use of other apps. MCP servers and other apps are off because they run outside the sandbox, where nothing could keep them offline. The team server still works. A single command that is already running when this is switched on may finish; background commands with internet are stopped.
+
+A company sets it for good with this file, which the app cannot change:
+
+    sudo mkdir -p "/Library/Application Support/Patchling Code"
+    echo '{"internet": false, "server": "https://ai.company.com"}' | sudo tee "/Library/Application Support/Patchling Code/policy.json"
+
+- `internet: false` locks the switch. `server` is optional: then no other team server can be used.
+- Device management (MDM) can put the same file on every Mac.
+- A file with a mistake in it blocks too, and the Models page says so.
+- It holds back the app and the model, not a developer: someone with their own terminal can still go online with that.
+- Packages have to be installed by the developer, in Terminal.
+
 ## Not done yet
 
-- A place for this on the Models page. For now it is only the command.
 - One key for each developer, so that one can be taken back. The example has one key for the whole team.
-- A policy the company sets, such as only this server and no internet for the model's commands and web tools. In Work Alone those go online without asking.
 - A try with a real vLLM server. The tests use a scripted one.

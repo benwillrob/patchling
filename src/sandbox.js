@@ -51,6 +51,8 @@ const WINDOW = ['windowserver.active', 'coreservices.launchservicesd', 'lsd.mapd
 // A hidden file must not be read under another name, so it and the folders above it cannot be renamed.
 const above = (h) => { const parts = h.split('/').slice(0, -1).map((p) => p.replace(/\\(.)/g, '$1')), out = []; for (const p of parts) { if (/[()*?[\]]/.test(p)) break; out.push([...(out.length ? [out.at(-1)] : []), p].join('/')); } return out; };
 
+// Patchling Code can be kept offline. Then no command gets the internet, whoever asks for it.
+export const guard = { online: () => true };
 export async function runSandboxed(dir, command, options = {}) {
   dir = fs.realpathSync(dir);
   return runIn(path.join(dir, 'repo'), path.join(dir, 'tmp'), command, { ...options, read: [dir] });
@@ -68,5 +70,5 @@ export function wrap(repo, tmp, command, { network = false, read, write, git, lo
     PYTHONDONTWRITEBYTECODE: '1', NO_COLOR: '1', RUSTUP_HOME: path.join(os.homedir(), '.rustup'),
     npm_config_cache: path.join(tmp, 'npm'), PIP_CACHE_DIR: path.join(tmp, 'pip'), ...extra,
   };
-  return { cmd: '/usr/bin/sandbox-exec', args: ['-p', profile(repo, tmp, network, { read, write, git, local, window, browser, hide }), '/usr/bin/nice', '-n', '10', '/bin/bash', '-c', command], cwd: repo, env };
+  return { cmd: '/usr/bin/sandbox-exec', args: ['-p', profile(repo, tmp, network && guard.online(), { read, write, git, local, window, browser, hide }), '/usr/bin/nice', '-n', '10', '/bin/bash', '-c', command], cwd: repo, env };
 }

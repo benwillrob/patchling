@@ -7,7 +7,8 @@ import { overview } from '../compat.js';
 import { stats } from '../model.js';
 import { clip } from '../tools.js';
 import { budget } from './room.js';
-import { address, idOf, inspect, isRemote } from '../remote.js';
+import { inspect, isRemote, join, leave } from '../remote.js';
+import { block, online, state } from './policy.js';
 import { agents, commands, fill, instructions, memoryFile, noted, skills } from './extras.js';
 import { closeAll, connect } from './mcp.js';
 import { CUSTOM, custom, editCustom, trust } from './custom.js';
@@ -56,11 +57,11 @@ export const BUILT = {
   server: { note: 'Use a model on your team\'s own server', hint: '[<address> <key> [model] | off]', run: async (c, a) => {
     const now = isRemote(modelPath()), [url, key = '', want = ''] = a.split(/\s+/);
     if (!a) return note(c, now ? `Using ${settings.modelName} on ${settings.server.url}. Type /server off to use a model on this Mac again.` : 'No team server is in use. Add one with /server <address> <key>.');
-    if (a === 'off') { if (now) saveSettings({ model: settings.before?.model || '', modelName: settings.before?.modelName || '' }); saveSettings({ server: null, before: null }); return note(c, 'The team server and its key are forgotten. Chats use the model on this Mac again.'); }
-    address(url); const s = await inspect(url, key === '-' ? '' : key, want);
-    saveSettings({ server: s, ...(!now && { before: { model: settings.model, modelName: settings.modelName } }), model: idOf(s.name), modelName: `${s.name} (team server)` });
+    if (a === 'off') { leave(); return note(c, 'The team server and its key are forgotten. Chats use the model on this Mac again.'); }
+    const s = await join(url, key === '-' ? '' : key, want);
     note(c, `Now using ${s.name} on ${s.url}. It can use tools${s.sees ? ' and see pictures' : ', but not see pictures'}, and a chat can be ${s.context} tokens long. From now on, what the model reads of your projects is sent to that server.`);
   } },
+  internet: { any: true, note: 'Block or allow internet access', hint: '[off | on]', run: (c, a) => { if (a && !['on', 'off'].includes(a)) throw new Error('Write /internet off or /internet on.'); if (a) block(a === 'off'); const s = state(); note(c, s.problem || (s.blocked ? `The internet is blocked${s.locked ? ' by your company' : ''}: no web pages, installs, MCP servers or other apps. The team server still works.` : 'The internet is allowed.')); } },
   style: { any: true, note: 'How it answers: normal, short or explain', hint: '<style>', run: (c, a) => { if (!['normal', 'short', 'explain'].includes(a)) throw new Error('Pick one of: normal, short, explain.'); saveSettings({ style: a }); note(c, 'New chats use this style.'); } },
   loop: { any: true, note: 'Send a message again and again', hint: '<5m> <message>, or stop', run: (c, a) => {
     if (a === 'stop') { c.live.loop = null; return note(c, 'The loop is off.'); } const m = a.match(/^(\d+)\s*(s|m|h)\s+([^]+)$/); if (!m) throw new Error('Write it like this: /loop 10m check if the tests still pass');
@@ -83,7 +84,7 @@ export const BUILT = {
   } },
   doctor: { any: true, note: 'Check that everything works', run: async (c) => {
     const v = async (cmd, args) => { const r = await exec(cmd, args, { timeout: 8000 }); return r.code === 0 ? `✓ ${cmd} ${r.stdout.trim().split('\n')[0].slice(0, 60)}` : `✗ ${cmd} is missing`; }, box = await runIn(c.folder, C.tmpOf(c), 'touch ../patchling-check 2>/dev/null && echo open || echo shut', { timeout: 8000 });
-    note(c, [`✓ Node ${process.version}`, await v('git', ['--version']), isRemote(modelPath()) ? await inspect(settings.server.url, settings.server.key, settings.server.name).then((s) => `✓ Model ${s.name} on ${s.url}`, (e) => `✗ Team server: ${e.message}`) : modelPath() && fs.existsSync(modelPath()) ? `✓ Model ${path.basename(modelPath())}` : '✗ No model chosen. Pick one in Models.', box.out.trim() === 'shut' ? '✓ The sandbox keeps commands inside the project' : '✗ The sandbox does not work, so do not let it run commands', `✓ Chats are kept in ${HOME}`].join('\n'));
+    note(c, [`✓ Node ${process.version}`, await v('git', ['--version']), isRemote(modelPath()) ? await inspect(settings.server.url, settings.server.key, settings.server.name).then((s) => `✓ Model ${s.name} on ${s.url}`, (e) => `✗ Team server: ${e.message}`) : modelPath() && fs.existsSync(modelPath()) ? `✓ Model ${path.basename(modelPath())}` : '✗ No model chosen. Pick one in Models.', box.out.trim() === 'shut' ? '✓ The sandbox keeps commands inside the project' : '✗ The sandbox does not work, so do not let it run commands', online() ? '✓ The internet is allowed' : '✓ The internet is blocked', `✓ Chats are kept in ${HOME}`].join('\n'));
   } },
 };
 // Built-in ones first, then those of the project and the person, then skills.

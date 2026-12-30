@@ -4,6 +4,7 @@ import https from 'node:https';
 import net from 'node:net';
 import zlib from 'node:zlib';
 import { clip } from '../tools.js';
+import { needOnline } from './policy.js';
 
 // Reads public web pages as text. Never anything on this Mac or the home network: a page could send the model there.
 const block = new net.BlockList();
@@ -16,6 +17,7 @@ export function checkUrl(u) {
   return url;
 }
 async function get(url, signal, hops = 0) {
+  needOnline();
   const host = url.hostname.replace(/^\[|\]$/g, ''), found = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await dns.lookup(host, { all: true }).catch(() => { throw new Error(`${host} was not found. Is this Mac online?`); });
   if (!found.length || found.some((x) => isPrivate(x.address))) throw new Error('That address is on this Mac or your own network, which it may not open.');
   const r = await new Promise((ok, no) => {

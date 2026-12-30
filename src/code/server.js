@@ -13,7 +13,8 @@ import { browse, pick } from '../shop.js';
 import { awake, setAwake } from '../caffeine.js';
 import * as C from './chat.js';
 import { room } from './room.js';
-import { isRemote, roomOf } from '../remote.js';
+import { isRemote, join, leave, pickRemote, roomOf } from '../remote.js';
+import { block, needOnline, state as internet } from './policy.js';
 import { MODES } from './rules.js';
 import { listFiles } from './project.js';
 import { asText, list as commandList } from './commands.js';
@@ -40,6 +41,7 @@ const at = (gb) => room(modelPath(), gb);
 const api = {
   'GET state': () => ({
     model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '' },
+    server: settings.server ? { url: settings.server.url, name: settings.server.name, context: settings.server.context, sees: !!settings.server.sees, inUse: isRemote(modelPath()) } : null, internet: internet(),
     caffeine: awake(), download, trials, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
     room: isRemote(modelPath()) ? { baseGB: 0, perToken: 0, most: roomOf() } : at(maxMemoryGB) ? { baseGB: 0, perToken: 0, most: at(settings.memoryCapGB) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext },
     settings: { memoryCapGB: settings.memoryCapGB, mode: settings.mode || 'auto', think: settings.think !== false, idleSeconds: settings.idleSeconds, style: settings.style || 'normal', custom: CUSTOM, computer: !!settings.computer, apps: settings.apps || [] },
@@ -72,7 +74,7 @@ const api = {
   'POST stop-test': () => stopTrials(),
   // The model that looks at pictures. Nothing is picked until the person does it.
   'POST use-eyes': (_, b) => pickEyes(String(b.id || '')),
-  'POST get-eyes': (_, b) => getEyes(String(b.id || '')),
+  'POST get-eyes': (_, b) => { needOnline(); return getEyes(String(b.id || '')); },
   'POST use': async (_, b) => {
     const memoryCapGB = b.memoryCapGB === undefined ? settings.memoryCapGB : limitFrom(b.memoryCapGB);
     const m = (await overview({ limitGB: memoryCapGB })).models.find((x) => x.id === b.id);
@@ -80,11 +82,16 @@ const api = {
     if (!['good', 'slow'].includes(m.fit)) throw new Error(m.reason + '.');
     saveSettings({ model: m.id, modelName: m.name, memoryCapGB });
   },
-  'POST get-model': (_, b) => { startDownload(b.id); },
-  'GET shop': (q) => browse(q.search, q.count),
-  'POST get-from-shop': async (_, b) => { fetchModel(await pick(String(b.id), String(b.file))); },
+  'POST get-model': (_, b) => { needOnline(); startDownload(b.id); },
+  'GET shop': (q) => { needOnline(); return browse(q.search, q.count); },
+  'POST get-from-shop': async (_, b) => { needOnline(); fetchModel(await pick(String(b.id), String(b.file))); },
   'POST cancel-model': () => cancelDownload(),
   'POST caffeine': (_, b) => setAwake(!!b.on),
+  // The model on a team's server. With more than one there, the person picks. The key is never given back.
+  'POST join-server': (_, b) => join(String(b.url || '').trim(), String(b.key || '').trim(), String(b.model || '')).then(() => ({ names: [] }), (e) => { if (e.names) return { names: e.names }; throw e; }),
+  'POST use-server': () => pickRemote(),
+  'POST leave-server': () => leave(),
+  'POST block-internet': (_, b) => block(!!b.on),
   'POST free': () => { if (trials.running) throw new Error('Your models are being tested. Stop that first.'); if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); unload(); },
   // Whether macOS lets the helper use other apps. Asking shows the window of macOS that leads to the right setting.
   'GET hands': async () => ({ there: there(), may: await may() }),

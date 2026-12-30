@@ -27,7 +27,7 @@ struct ModelsView: View {
     @State private var closing = false
     @State private var tab = ModelsTab.mine
     // Anything here changing means the list needs loading again.
-    private var changes: String { store.state.map { "\($0.settings.memoryCapGB)|\($0.model.id)|\($0.download.id ?? "")|\($0.trials.id)" } ?? "" }
+    private var changes: String { store.state.map { "\($0.settings.memoryCapGB)|\($0.model.id)|\($0.internet.blocked)|\($0.download.id ?? "")|\($0.trials.id)" } ?? "" }
 
     var body: some View {
         Group {
@@ -39,6 +39,8 @@ struct ModelsView: View {
             } else if let o = overview {
                 List {
                     Section { advice(o).padding(.vertical, 8) } header: { Text("\(o.chip), \(o.memoryGB) GB memory") }
+                    TeamServer(store: store)
+                    InternetSection(store: store)
                     tests(o)
                     group("Works on this Mac", ["good", "slow"], o)
                     vision(o.vision, alone: o.quicker.isEmpty)

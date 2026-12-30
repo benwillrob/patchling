@@ -2,6 +2,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { expand } from './custom.js';
 import { clip } from '../tools.js';
+import { needOnline } from './policy.js';
 
 // Speaks to MCP servers: programs or web addresses that give the model more tools. They run with the person's own rights,
 // not in the sandbox, so only servers the person agreed to are ever started, and each tool is asked about first.
@@ -48,7 +49,9 @@ async function start(s, repo) {
     return { ...c, tools };
   } catch (e) { c.close(); throw e; }
 }
+// They run outside the sandbox, so nothing could keep them from going online.
 export function connect(s, repo) {
+  try { needOnline(); } catch (e) { return Promise.reject(e); }
   const key = keyOf(s, repo), old = live.get(key); if (old && (!old.server || old.server.alive())) return old.ready;
   const e = { name: s.name, repo, server: null, problem: '' }; live.set(key, e);
   e.ready = start(s, repo).then((x) => (e.server = x), (err) => { e.problem = err.message; live.delete(key); throw err; }); e.ready.catch(() => {}); return e.ready;

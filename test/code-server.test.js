@@ -10,7 +10,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { bin, project, talk, FIX, temp } from './code.fake.js';
 import { settings, modelPath, HOME } from '../src/config.js';
 import { stats } from '../src/model.js';
-import { address, inspect, pace } from '../src/remote.js';
+import { address, inspect, join, leave, pace, pickRemote } from '../src/remote.js';
 import { budget } from '../src/code/room.js';
 import { eyes, lookAt } from '../src/code/eyes.js';
 import * as C from '../src/code/chat.js';
@@ -23,7 +23,7 @@ const now = { plan: [], asked: [], fail: [], tools: true, sees: true, busy: 0, m
 const answer = async (q, r) => {
   let s = ''; for await (const d of q) s += d; const no = (code, message) => { r.statusCode = code; r.end(JSON.stringify({ error: { message } })); };
   if (q.headers.authorization !== `Bearer ${KEY}`) return no(401, 'Unauthorized');
-  if (q.url === '/v1/models') return r.end(JSON.stringify({ data: [{ id: NAME, max_model_len: 65536 }] }));
+  if (q.url === '/v1/models') return r.end(JSON.stringify({ data: (now.names || [NAME]).map((id) => ({ id, max_model_len: 65536 })) }));
   if (q.url !== '/v1/chat/completions') return no(404, 'Not Found');
   const b = JSON.parse(s); if (b.model !== NAME) return no(404, `The model ${b.model} does not exist.`);
   if (now.fail.length) { const [code, text] = now.fail.shift(); return no(code, text); }
@@ -80,4 +80,8 @@ test('stopping hangs up, so the server stops writing too', async () => {
 test('a model that sees looks at pictures itself, and /server off brings the local model back', async () => {
   assert.equal(eyes(), `server:${NAME}`); assert.equal(await lookAt('AAAA', 'What is it?'), 'red');
   const c = C.create(project('off').dir); await C.send(c.id, '/server off'); assert.equal(modelPath(), path.join(bin, 'fake.gguf')); assert.equal(settings.server, null); assert.ok(!fs.readFileSync(path.join(HOME, 'settings.json'), 'utf8').includes(KEY));
+});
+test('a server with more than one model lets the person pick, through the app', async () => {
+  now.names = [NAME, 'other']; await assert.rejects(inspect(tunnel, KEY), (e) => e.names.length === 2); assert.equal((await join(tunnel, KEY, NAME)).name, NAME); now.names = null;
+  assert.equal(modelPath(), `server:${NAME}`); Object.assign(settings, { model: 'x.gguf', modelName: 'x' }); pickRemote(); assert.equal(modelPath(), `server:${NAME}`); leave(); assert.equal(modelPath(), 'x.gguf'); assert.equal(settings.server, null);
 });
