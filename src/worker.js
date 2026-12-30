@@ -32,7 +32,7 @@ export function createWorker({ dir, signal, log, gate, paused, warn }) {
     for (let tries = 0, roomy = 0; ; ) {
       await gate();
       try {
-        const r = await chat([{ role: 'system', content: system }, { role: 'user', content: clip(user, Math.round((budget() - reply) * 3)) }], [], { signal, model, think: false, maxTokens: maxTokens + Math.max(roomy, thinks) });
+        const r = await chat([{ role: 'system', content: system }, { role: 'user', content: clip(user, Math.round((budget() - reply) * 3)) }], [], { signal, model, think: false, maxTokens: maxTokens + Math.max(roomy, thinks) }); learned(model); // a small fix may only ever ask
         log('usage', `question: ${r.usage.prompt_tokens} tokens in, ${r.usage.completion_tokens} out, ${r.seconds.toFixed(0)}s`);
         const answer = (r.message.content || '').trim(), thought = r.message.reasoning || r.message.reasoning_content;
         // Code is only useful whole. When it was cut off the limit was too low, so the same question gets more room.
