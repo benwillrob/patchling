@@ -23,7 +23,9 @@ import { news, tasksOf, stopTasks } from './tasks.js';
 import { exec } from '../exec.js';
 import { needs, onThisMac, programs, tell, lacking, installs, isInstall, plainInstall, ownPath } from './needs.js';
 import { trim, tail, pack, unpack, facts, results } from './shrink.js';
-import { MORE, more, COMPUTER, seeing } from './more.js';
+import { MORE, more, BROWSER, COMPUTER, seeing } from './more.js';
+import { closeBrowser } from './browser.js';
+import { realName, SHELL, translate } from './names.js';
 import { canOpen } from './pages.js';
 import { borrowed, release, there } from './hands.js';
 import { find as findCommand, note as rememberThis, shell } from './commands.js';
@@ -53,9 +55,13 @@ export const testing = { on: false }; // while models are being tested, chats wa
 const using = (c) => top(c).model || modelPath();
 const STYLES = { explain: 'The person wants to learn. After each change, explain in two or three sentences why it is done this way.', short: 'Answer in as few words as possible. No introduction and no summary.' };
 // What it can look with depends on this Mac and on what the person picked, and a model only uses what it knows it has.
-const sight = () => (eyes() ? `- You can see, with the tool see: a window you opened, a picture${canOpen() ? ' or a web page of the project' : ''}. When you make or change something people look at, open it and look at it once before you say it is done, and fix what is wrong. Code that shows nothing does not need it.`
-  : `${canOpen() ? '- You can open a web page of the project with the tool see, to read its text and its errors. Do that after you make or change one.\n' : ''}- You cannot see how something looks. When that matters, say so: the person can pick a vision model on the Models page.`);
-const rulesFor = (c) => c.system || `${noList.has(using(c)) ? RULES.replace(LIST, '') : RULES}\n${sight()}\n- Programs on this Mac that you can use: ${onThisMac().join(', ')}.${c.trial ? '' : ' If you need another one, install it with run: brew install NAME. The person is asked first.'}` + (STYLES[settings.style] && !c.trial ? `\n- ${STYLES[settings.style]}` : '');
+const sight = () => `${canOpen() ? '- You have a browser for the web pages of this project, with the tool browser: open a page, click, type, press keys, and read its text and errors. After you make or change a page, open it and use what you changed, as a person would, before you say it is done.\n' : ''}${eyes() ? `- You can see how things look, with the tool see: a window you opened, a picture${canOpen() ? ', a web page, or what the browser shows now' : ''}. When you make or change something people look at, look at it once before you say it is done, and fix what is wrong. Code that shows nothing does not need it.`
+  : '- You cannot see how something looks. When that matters, say so: the person can pick a vision model on the Models page.'}`;
+// Small models forget what they can do, or say they cannot. So it is said in words too, from the tools this chat really has.
+const CAN = [['read_file', 'read, search and change the files of the project'], ['run', 'run any terminal command (run), and keep servers running in the background (run with background set to true, then background to read or stop them)'], ['browser', 'use the web pages you build in a real browser: click, type, press keys, read errors (browser)'], ['see', 'look at pictures and windows (see)'], ['web_search', 'search the internet and read web pages (web_search, web_fetch), such as for current documentation or an error you do not know. The person is asked, so just call them'],
+  ['agent', 'give a helper a broad search or a side task (agent)'], ['computer', 'use other apps of this Mac (computer)'], ['mcp', 'use the connected services (mcp)'], ['skill', 'load ready-made instructions (skill)']];
+const able = (c) => { const have = toolsFor(c).map((t) => t.function.name); return `\n- What you can do here, without being told to:\n${CAN.filter(([n]) => have.includes(n) && (n !== 'see' || eyes())).map(([, t]) => `  - ${t}`).join('\n')}\n  Never say you lack one of these. When it helps, use it.`; };
+const rulesFor = (c) => c.system || `${noList.has(using(c)) ? RULES.replace(LIST, '') : RULES}${able(c)}\n${sight()}\n- Programs on this Mac that you can use: ${onThisMac().join(', ')}.${c.trial ? '' : ' If you need another one, install it with run: brew install NAME. The person is asked first.'}` + (STYLES[settings.style] && !c.trial ? `\n- ${STYLES[settings.style]}` : '');
 export const BUILD = '[Planning is over. You can change files and run commands again.]';
 const PLANNING = '[Planning only: nothing can be changed and no command can be run now. Look at the code you need, then answer with a short numbered plan and stop.]';
 
@@ -77,7 +83,7 @@ const [SKILL, MCP] = MORE.slice(-2);
 // a model goes on without it.
 const noList = new Set(), LIST = '\n- For work with three or more steps, keep a list with todo, and send it again each time a step is done.';
 const toolsFor = (c) => toolsOf(c).filter((t) => t.function.name !== 'todo' || !noList.has(using(c)));
-const toolsOf = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : []), ...(!c.parent && seeing() ? [seeing()] : [])]);
+const toolsOf = (c) => (c.only ? TOOLS.filter((t) => c.only.includes(t.function.name)) : [...TOOLS, ...(c.has?.skills ? [SKILL] : []), ...(c.has?.mcp ? [MCP] : []), ...(settings.computer && !c.parent && there() ? [COMPUTER] : []), ...(!c.parent && seeing() ? [seeing()] : []), ...(!c.parent && canOpen() ? [BROWSER] : [])]);
 
 // ---- What the person sees. Each thing in the chat has a number, and a version that goes up when it changes.
 
@@ -130,7 +136,7 @@ export function create(folder, mode = settings.mode) {
   const c = { id, folder: real, title: '', created: Date.now(), updated: Date.now(), mode: MODES.includes(mode) ? mode : 'auto', items: [], messages: [], steps: [], seen: [], used: 0, note: '', todos: [], live: fresh() };
   chats.set(id, c); saveSettings({ folders: [real, ...(settings.folders || []).filter((f) => f !== real)].slice(0, 30) }); save(c); bump(); return c;
 }
-export function remove(id) { const c = need(id); if (c.live.busy) throw new Error('Stop it first.'); stopTasks(id); chats.delete(id); fs.rmSync(fileOf(id), { force: true }); fs.rmSync(tmpOf(c), { recursive: true, force: true }); bump(); }
+export function remove(id) { const c = need(id); if (c.live.busy) throw new Error('Stop it first.'); stopTasks(id); closeBrowser(id); chats.delete(id); fs.rmSync(fileOf(id), { force: true }); fs.rmSync(tmpOf(c), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); bump(); }
 export function forgetFolder(folder) { for (const c of [...chats.values()].filter((x) => x.folder === folder)) remove(c.id); saveSettings({ folders: (settings.folders || []).filter((f) => f !== folder) }); }
 export function setMode(id, mode) { const c = need(id); if (!MODES.includes(mode)) throw new Error('Unknown mode.'); if (c.mode === 'plan' && mode !== 'plan' && c.messages.length && !c.live.busy) say2(c, BUILD); c.mode = mode; save(c); bump(); }
 // Something the model has to know, told along with the next message.
@@ -251,7 +257,7 @@ export async function turn(c, text) {
 export async function trial(folder, text, model, signal) {
   const c = { id: `trial-${crypto.randomUUID().slice(0, 8)}`, folder: fs.realpathSync(folder), title: '', mode: 'auto', trial: true, model, only: TOOLS.slice(0, 7).map((t) => t.function.name), items: [], messages: [], steps: [], seen: [], used: 0, note: '', todos: [], live: { ...fresh(), busy: true, abort: new AbortController() } };
   const end = () => c.live.abort.abort(); if (signal.aborted) end(); signal.addEventListener('abort', end); put(c, { kind: 'user', text });
-  try { await turn(c, text); } finally { signal.removeEventListener('abort', end); stopTasks(c.id); fs.rmSync(tmpOf(c), { recursive: true, force: true }); } return c;
+  try { await turn(c, text); } finally { signal.removeEventListener('abort', end); stopTasks(c.id); fs.rmSync(tmpOf(c), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } return c;
 }
 async function loop(c, turnAt, files, most = settings.maxSteps) {
   const signal = c.live.abort.signal; let empty = 0, cut = 0, crashes = 0, early = 0, again = 0, asked = false, promised = 0; const before = new Map(); c.live.broken = {};
@@ -307,12 +313,12 @@ async function undone(c, turnAt, text) {
   if (!c.trial && block.split('\n').length > 7 && /\b(?:make|create|write|build|add|fix|implement|change|code|generate|do it)\b/i.test(wants) && !/\b(?:show|explain|example|how (?:do|does|can|would|to)|what|why|don'?t (?:save|write|change))\b/i.test(wants) && !c.items.slice(turnAt + 1).some((i) => (i.kind === 'change' && i.state === 'done') || i.state === 'refused')) return 'You only showed the code in your answer. Nothing was saved. Put it into a file of the project with write_file, or change the file with edit_file. Then compile or run it, and say how it went without repeating the code.';
   const mine = c.items.slice(turnAt + 1), files = mine.filter((i) => i.kind === 'change' && i.state === 'done').map((i) => String(i.file || i.path || i.text || '')); if (!files.length || mine.some((i) => i.state === 'refused')) return '';
   if (!c.trial && files.some((f) => /package\.json|requirements[\w-]*\.txt|pyproject\.toml/.test(f))) { const lack = tell((await needs(c.folder, tmpOf(c), c.live.abort.signal)).filter((n) => !n.tool)); if (lack) return `You are not done. ${lack}\nThen run the code to see that it works.`; }
-  const ran = (i) => i.kind === 'tool' && ((i.name === 'run' && !IDLE.test(i.text || '')) || i.name === 'see');
+  const ran = (i) => i.kind === 'tool' && ((i.name === 'run' && !IDLE.test(i.text || '')) || i.name === 'see' || i.name === 'browser');
   if (!mine.some(ran) && /```(?:bash|sh|shell|zsh|console)\s*\n|\brun(?:ning)?:?\s+`[^`\n]+`/i.test(text || '')) return 'You told the person to run something. Run it yourself now with the run tool, fix what fails, and then say how it went.';
   if (c.trial) return '';
   // Code that was changed and not tried since is a guess.
   const at = mine.findLastIndex((i) => i.kind === 'change' && i.state === 'done' && CODE.test(i.file || '')); if (at < 0 || mine.slice(at + 1).some(ran)) return ''; const file = mine[at].file, web = /\.(html?|css)$/i.test(file); if (web && !seeing()) return '';
-  return `You changed ${file} and have not tried it since. ${web ? 'Open the page with see' : 'Compile it or run it now, or run its tests'}, read what comes back and fix what is wrong. Then say how it went. If it cannot be tried here, or the person said not to, say that in one sentence.`;
+  return `You changed ${file} and have not tried it since. ${web ? 'Open the page with browser, use what you changed' : 'Compile it or run it now, or run its tests'}, read what comes back and fix what is wrong. Then say how it went. If it cannot be tried here, or the person said not to, say that in one sentence.`;
 }
 // Some models put their whole answer in JSON. People want to read what it says.
 export function unwrap(text) {
@@ -348,15 +354,15 @@ async function say(c, signal, words = false) {
 }
 // Some leave out even the name, and write only what the tool takes. What is in it says which tool was meant. Taken for an
 // answer, one line of it was shown and nothing happened.
-const MEANT = [['todo', ['items']], ['edit_file', ['path', 'old_text', 'new_text']], ['write_file', ['path', 'content']], ['run', ['command']], ['ask_person', ['question', 'options']], ['see', ['picture', 'question']], ['read_file', ['path', 'start_line']]];
+const MEANT = [['todo', ['items']], ['edit_file', ['path', 'old_text', 'new_text']], ['write_file', ['path', 'content']], ['run', ['command']], ['ask_person', ['question', 'options']], ['see', ['picture', 'question']], ['browser', ['do']], ['read_file', ['path', 'start_line']]];
 function asCalls(text) {
   const t = String(text || '').trim().replace(/^```(?:json)?\s*\n([^]*?)\n?```$/, '$1').trim(); if (!/^[[{]/.test(t)) return []; const read = (x) => { try { return JSON.parse(x); } catch {} };
   let j = read(t) ?? read(t.replace(/(["\]}\d]|true|false|null)(\s*\n\s*["{])/g, '$1,$2')); if (j === undefined) { const lines = t.split('\n').filter((l) => l.trim()).map(read); if (lines.some((x) => !x || typeof x !== 'object')) return []; j = lines; } if (!j || typeof j !== 'object') return [];
-  const known = new Map([...TOOLS, SKILL, MCP, COMPUTER, seeing()].filter(Boolean).map((x) => [x.function.name, x.function.parameters.properties])), nameOf = (n) => (SHELL.test(n) ? 'run' : known.has(n) ? n : ''), isObject = (x) => x && typeof x === 'object' && !Array.isArray(x);
+  const known = new Map([...TOOLS, SKILL, MCP, COMPUTER, BROWSER, seeing()].filter(Boolean).map((x) => [x.function.name, x.function.parameters.properties])), nameOf = (n) => (SHELL.test(n) ? 'run' : known.has(n) ? n : ''), anyName = (n) => { const r = realName(n, (x) => known.has(x)); return known.has(r) ? r : ''; }, isObject = (x) => x && typeof x === 'object' && !Array.isArray(x);
   const steps = (x) => Array.isArray(x) && x.length > 0 && x.every((y) => isObject(y) && typeof y.text === 'string' && y.status), call = (name, args) => ({ name, arguments: typeof args === 'string' ? args : JSON.stringify(args) });
   const from = (x) => {
     if (steps(x)) return [call('todo', { items: x })]; if (!isObject(x)) return []; const named = isObject(x.function) ? x.function : x, args = named.arguments ?? named.parameters;
-    if (typeof named.name === 'string' && args !== undefined) return nameOf(named.name) ? [call(nameOf(named.name), args)] : [];
+    if (typeof named.name === 'string' && args !== undefined) return anyName(named.name) ? [call(anyName(named.name), args)] : [];
     if (typeof x.name === 'string' && nameOf(x.name)) { const { name, ...rest } = x, own = Object.fromEntries(Object.entries(rest).filter(([k]) => k in known.get(nameOf(name)))); if (Object.keys(own).length) return [call(nameOf(name), own)]; }
     // The names of tools as keys: {"todo": [...], "run": {"command": "ls"}}. What else stands there is left out.
     const all = Object.entries(x), byName = all.flatMap(([k, v]) => (k === 'todo' && steps(v) ? [call(k, { items: v })] : nameOf(k) && v && typeof v === 'object' ? [v].flat().filter((y) => isObject(y) && (MEANT.find(([n]) => n === nameOf(k))?.[1] || []).every((n) => n in y || n === 'start_line' || n === 'question')).map((y) => call(nameOf(k), y)) : []));
@@ -368,28 +374,31 @@ function asCalls(text) {
 // Looks like tools, but cannot be read as such.
 // A plan or thoughts in JSON, which nobody asked for: {"analysis": "...", "plan": "..."}.
 const planned = (text) => /^\s*(?:```(?:json)?\s*)?\{\s*"(?:analysis|plan|thoughts?|thinking|reasoning|next_?steps?|steps?|actions?|task|goal|status|commentary|code)"\s*:/i.test(text || '');
-const garbled = (text) => /^\s*(?:```(?:json)?\s*)?[[{]/.test(text || '') && /"(?:todo|edit_file|write_file|read_file|run|bash|list_files|search|show_code|see|old_text)"\s*:/.test(text);
+const garbled = (text) => /^\s*(?:```(?:json)?\s*)?[[{]/.test(text || '') && /"(?:todo|edit_file|write_file|read_file|run|bash|list_files|search|show_code|see|browser|old_text)"\s*:/.test(text);
 // Some models write a tool call as plain text instead of making it.
 export function written(text = '') {
   const bare = asCalls(text); if (bare.length) return bare.map((f, i) => ({ id: `text_${i}`, type: 'function', function: f }));
   // Models write the names they were taught.
-  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); if (SHELL.test(k.name)) k.name = 'run'; return [...TOOLS, SKILL, MCP, COMPUTER, seeing()].some((t) => t?.function.name === k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
+  return [...(text || '').matchAll(/<tool_call>\s*(\{[^]*?\})\s*(?:<\/tool_call>|$)/g)].flatMap(([, j], i) => { try { const k = JSON.parse(j); const all = [...TOOLS, SKILL, MCP, COMPUTER, BROWSER, seeing()].filter(Boolean).map((t) => t.function.name); k.name = realName(k.name, (n) => all.includes(n)); return all.includes(k.name) ? [{ id: `text_${i}`, type: 'function', function: { name: k.name, arguments: JSON.stringify(k.arguments ?? k.parameters ?? {}) } }] : []; } catch { return []; } });
 }
 
 // ---- Tools
 
 export const one = (s, n = 90) => { const l = String(s ?? '').trim().split('\n'); return l[0].slice(0, n) + (l.length > 1 || l[0].length > n ? ' …' : ''); };
 export const label = (name, a = {}) => ({ list_files: `List ${a.path && a.path !== '.' ? a.path : 'files'}`, search: `Search “${one(a.pattern, 60)}”${a.path ? ` in ${a.path}` : ''}`, show_code: `Show ${a.name || `${a.path || 'code'}${a.line ? `:${a.line}` : ''}`}`,
-  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}`, see: `Look at ${one(a.picture || 'a picture', 60)}`, computer: `Use ${one(a.app || 'an app', 40)}` })[name] || name;
+  read_file: `Read ${a.path || 'a file'}${a.start_line > 1 ? ` from line ${a.start_line}` : ''}`, edit_file: `Change ${a.path || 'a file'}`, write_file: `Write ${a.path || 'a file'}`, run: `$ ${one(a.command)}`, todo: 'Update the to-do list', ask_person: 'Ask you something', agent: `Helper: ${one(a.task, 80)}`, web_search: `Search the web for “${one(a.query, 60)}”`, web_fetch: `Open ${one(a.url, 80)}`, background: `${a.stop ? 'Stop' : 'Look at'} background command ${a.id || ''}`, skill: `Load the skill ${a.name || ''}`, mcp: `${a.server || 'MCP'}: ${a.tool || 'list its tools'}`, see: `Look at ${one(a.picture || 'a picture', 60)}`, computer: `Use ${one(a.app || 'an app', 40)}`, browser: `Browser: ${a.do || 'look'}${a.do === 'close' ? '' : ` ${one(a.text || (a.number ? `number ${a.number}` : ''), 60)}`}`.trim() })[name] || name;
 
 // Other names models know this tool and its input by. The chat then shows the right one, so they pick it up.
-const SHELL = /^(?:functions\.|container\.)?(?:bash|sh|shell|zsh|terminal|exec|execute|cmd|command|run_?command|run_?shell(?:_?command)?|execute_?(?:command|bash|shell)|run_?terminal_?(?:cmd|command))$/i;
-function asRun(call) {
-  if (SHELL.test(call.function.name)) call.function.name = 'run'; if (call.function.name !== 'run') return;
-  try { const a = JSON.parse(call.function.arguments || '{}'); let k = a.command ?? a.cmd ?? a.script ?? a.commands; if (Array.isArray(k)) k = /^(\/bin\/)?(ba|z)?sh$/.test(k[0]) && /^-\w*c$/.test(k[1]) ? k[2] : k.map((x) => (/^[\w./:=@%+,-]+$/.test(x) ? x : `'${String(x).replace(/'/g, "'\\''")}'`)).join(' '); if (k !== undefined && k !== a.command) { const { cmd, script, commands, ...rest } = a; call.function.arguments = JSON.stringify({ ...rest, command: String(k) }); } } catch {}
+function asRun(c, call) {
+  const takes = new Map(toolsFor(c).map((t) => [t.function.name, t.function.parameters.properties])); if (!takes.has('todo') && noList.has(using(c))) takes.set('todo', { items: {} });
+  try {
+    const t = translate(call.function.name, JSON.parse(call.function.arguments || '{}'), takes, c.folder), a = t.a; call.function.name = t.name; if (!a || typeof a !== 'object') return;
+    if (t.name === 'run') { let k = a.command ?? a.cmd ?? a.script ?? a.commands; if (Array.isArray(k)) k = /^(\/bin\/)?(ba|z)?sh$/.test(k[0]) && /^-\w*c$/.test(k[1]) ? k[2] : k.map((x) => (/^[\w./:=@%+,-]+$/.test(x) ? x : `'${String(x).replace(/'/g, "'\\''")}'`)).join(' '); if (k !== undefined) a.command = String(k); for (const x of ['cmd', 'script', 'commands']) delete a[x]; }
+    call.function.arguments = JSON.stringify(a);
+  } catch { call.function.name = realName(call.function.name, (n) => takes.has(n)); }
 }
 async function use(c, call, turnAt, files, before, cutOff) {
-  asRun(call); const name = call.function.name, signal = c.live.abort.signal; let a;
+  asRun(c, call); const name = call.function.name, signal = c.live.abort.signal; let a;
   const bad = (text, item) => { item ? touch(item, { state: 'failed', result: text }) : put(c, { kind: 'tool', name, text: label(name, a), state: 'failed', result: text }); return { text: `Error: ${text}` }; };
   try { a = JSON.parse(call.function.arguments || '{}'); if (!a || typeof a !== 'object') throw 0; } catch { a = {}; return bad(cutOff ? 'That was too long and was cut off, so nothing was done. Do it in smaller pieces.' : 'The arguments were not valid JSON. Try again.'); }
   const have = toolsFor(c).map((t) => t.function.name); if (!have.includes(name) && !(name === 'todo' && noList.has(using(c)))) return bad(`There is no tool called ${name}. Use one of: ${have.join(', ')}.`);
@@ -397,8 +406,8 @@ async function use(c, call, turnAt, files, before, cutOff) {
   for (const k of name === 'see' ? ['picture'] : ['path']) if (typeof a[k] === 'string') { if (k === 'picture') a[k] = a[k].trim().replace(/^file:\/\//, ''); const own = path.basename(c.folder), p = a[k].replace(/^\.?\/+(?!Users|private)/, ''); if ((p === own || p.startsWith(`${own}/`)) && !fs.existsSync(path.join(c.folder, own))) a[k] = p.slice(own.length + 1) || '.'; }
   // The same call again gives the same answer. Models can go round in circles, so this ends it.
   const key = `${name} ${JSON.stringify(Object.entries(a).sort())}`, times = (before.get(key) || 0) + 1; if (top(c).mode !== 'plan' || !['edit_file', 'write_file', 'run'].includes(name)) before.set(key, times);
-  if (times > 4) { put(c, { kind: 'note', text: `It kept repeating the same step (${label(name, a)}), so it was stopped. Tell it what to try instead.` }); return { text: 'Stopped: the same call was repeated.', stop: true }; }
-  if (times > 2 && !['run', 'background', 'todo'].includes(name)) return bad('You already did exactly this, and nothing has changed since. Use what you know, or do something different.');
+  if (times > (name === 'browser' ? 20 : 4)) { put(c, { kind: 'note', text: `It kept repeating the same step (${label(name, a)}), so it was stopped. Tell it what to try instead.` }); return { text: 'Stopped: the same call was repeated.', stop: true }; }
+  if (times > 2 && !['run', 'background', 'todo', 'browser'].includes(name)) return bad('You already did exactly this, and nothing has changed since. Use what you know, or do something different.');
   const input = { edit_file: { file_path: path.join(c.folder, a.path || ''), old_string: a.old_text, new_string: a.new_text }, write_file: { file_path: path.join(c.folder, a.path || ''), content: a.content }, read_file: { file_path: path.join(c.folder, a.path || '') }, mcp: a.arguments || {} }[name] || a;
   try {
     const h = await hooks(c, 'PreToolUse', { tool_name: nameOf(name, a), tool_input: input }, nameOf(name, a)); if (h.block) return bad(`A hook of this project said no: ${h.block}`);

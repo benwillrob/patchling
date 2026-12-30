@@ -237,6 +237,8 @@ Open a folder and say what you want. It reads the project, makes changes, runs c
 
 **It tests its own work.** After changing code it compiles it, runs it or runs its tests, and reads what comes back. If it forgets, the app sends it back to do so. With Google Chrome installed it can also open web pages of your project, inside the sandbox and without a window, and read their text and errors.
 
+**It has a browser of its own** for the pages you are building, when Google Chrome is installed. It opens a page, clicks, types and presses keys, and reads the text and errors that come back. The browser runs in the same sandbox: no internet, no window in your way, and it cannot change your files. Pages on the internet are read as text with a web tool instead, after asking you.
+
 **Models bigger than your memory.** Some new models, such as Qwen4, carry a huge lookup table as a file of its own. Patchling leaves that table on the SSD and loads only the rest: a 28.8 GB Qwen4 35B download takes about 17 GB of memory.
 
 **It can look at pictures** once you pick a vision model under Models. Your coding model asks a question about a picture in the project, or about the window of a program it started. The vision model takes its place in memory for a moment, answers in words, and your coding model carries on. So the two never need room at the same time. If your coding model can see by itself, pick that one and nothing is swapped. Small vision models read text and layout well, but get counts and exact places wrong, so their answers are treated as hints.

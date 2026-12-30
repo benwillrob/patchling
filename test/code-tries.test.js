@@ -72,7 +72,7 @@ test('the internet is not asked for when a command cannot use it', async () => {
 test('it is told what it can look at, and only that', async () => {
   const [, c] = auto('sight'); plan({ say: 'x.' }); await talk(c, 'hi'); assert.match(asked()[0].messages[0].content, /You cannot see how something looks/); assert.match(asked()[0].messages[0].content, /Test your own work/);
   const dir = path.join(bin, 'eyes'); fs.mkdirSync(dir); for (const f of ['sees.gguf', 'mmproj-sees.gguf']) fs.writeFileSync(path.join(dir, f), 'x'); settings.eyes = path.join(dir, 'sees.gguf');
-  plan({ say: 'x.' }); await talk(c, 'and now?'); assert.match(asked()[0].messages[0].content, /You can see, with the tool see: a window you opened, a picture\. When you make/); assert.ok(asked()[0].tools.some((t) => t.function.name === 'see')); 
+  plan({ say: 'x.' }); await talk(c, 'and now?'); assert.match(asked()[0].messages[0].content, /You can see how things look, with the tool see: a window you opened, a picture\. When you make/); assert.ok(asked()[0].tools.some((t) => t.function.name === 'see')); 
   plan({ calls: [['see', { picture: 'sight/none.png', question: 'x' }]] }, { say: 'x.' }); await talk(c, 'look'); assert.match(told(), /There is no none\.png/); settings.eyes = '';
 });
 test('a real browser opens a page in the sandbox: its text, its errors, and nothing beyond the project', { skip: !fs.existsSync(CHROME) && 'needs Google Chrome' }, async () => {

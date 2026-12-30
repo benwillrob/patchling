@@ -25,6 +25,7 @@ function usual(mode, name, a, allowed) {
   if (['edit_file', 'write_file'].includes(name)) return mode === 'plan' ? 'planning' : mode === 'ask' ? 'ask' : 'yes';
   if (['web_fetch', 'web_search', 'mcp'].includes(name)) return a.known ? 'yes' : 'ask'; // these leave this Mac
   if (name === 'computer') return mode === 'plan' ? 'planning' : a.known ? 'yes' : 'ask';
+  if (name === 'browser') return mode === 'plan' && !['open', 'look', 'scroll', 'wait', 'close'].includes(a.do) ? 'planning' : 'yes'; // the sandbox holds it: no internet, no files
   if (name !== 'run') return 'yes';
   const cmd = String(a.command || '').trim();
   if (mode === 'plan' && (a.internet || a.window)) return 'planning';
