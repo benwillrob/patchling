@@ -16,6 +16,8 @@ struct TeamServer: View {
 
     var body: some View {
         Section {
+            // A row and not a footer, because a footer is cut off in a narrow window, and this has to be read.
+            Text("Uses a model on your company's own server instead of one on this Mac. What the model reads of your projects is sent to that server, encrypted.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let s = store.state?.server, !changing {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -45,7 +47,7 @@ struct TeamServer: View {
                 .textFieldStyle(.roundedBorder).frame(maxWidth: 460, alignment: .leading).padding(.vertical, 5)
                 .onChange(of: url) { names = []; model = "" }
             }
-        } header: { Text("Team server") } footer: { Text("Uses a model on your company's own server instead of one on this Mac. What the model reads of your projects is sent to that server, encrypted.").fixedSize(horizontal: false, vertical: true) }
+        } header: { Text("Team server") }
     }
     private func connect() {
         struct Reply: Decodable { var names: [String] }
