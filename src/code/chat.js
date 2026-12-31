@@ -318,7 +318,7 @@ async function loop(c, turnAt, files, most = settings.maxSteps) {
     if (signal.aborted) throw new Error('stopped');
     if (step >= most && (c.parent || !alone(c))) { if (!c.parent) put(c, { kind: 'note', text: `It stopped after ${step} steps. Say “go on” to let it carry on.` }); c.messages.push({ role: 'assistant', content: '(Stopped here for now.)' }); return { text: '' }; }
     if (!c.parent) for (const q of c.live.queue.splice(0)) { touch(q.item, { waiting: false }); const shown = await showing(c, q.text, q.pictures); c.messages.push({ role: 'user', content: [q.text, shown].filter(Boolean).join('\n\n') }); }
-    await gate(c); await shorten(c);
+    const epoch = c.epoch; await gate(c); await shorten(c); if (c.epoch !== epoch) listed = false; // it may have forgotten what it was told
     let r; try { r = await say(c, signal, early > 1); crashes = 0; } catch (e) {
       if (signal.aborted || e.broken || ++crashes > 2) throw e;
       put(c, { kind: 'note', text: `${e.message} Trying again.` }); if (e.memory) await shorten(c, true); continue;
@@ -360,12 +360,16 @@ async function loop(c, turnAt, files, most = settings.maxSteps) {
 }
 // A call that was cut off half way is no valid JSON, and the model server then refuses the whole chat, also every message after it.
 function whole(k) { try { const a = JSON.parse(k.function.arguments || '{}'); if (a && typeof a === 'object') return false; } catch {} k.function.arguments = '{}'; return true; }
-// Models make a list and then forget it, so they are reminded while they work.
+// Models make a list and then forget it, so they are reminded while they work: after this many steps, and at the first one after the chat was shortened.
+const SOON = 3;
 const open = (c) => (c.todos || []).some((t) => t.status !== 'done') && !noList.has(using(c));
 function unticked(c, name, text) {
-  if (c.parent || !open(c) || !['edit_file', 'write_file', 'run', 'browser', 'see', 'agent'].includes(name) || /^Error/.test(text) || (c.live.unticked = (c.live.unticked || 0) + 1) < 3) return '';
+  if (c.parent || !open(c) || !['edit_file', 'write_file', 'run', 'browser', 'see', 'agent'].includes(name) || /^Error/.test(text) || (c.live.unticked = (c.live.unticked || 0) + 1) < SOON) return '';
   c.live.unticked = 0; return `\n\n[Your to-do list, which the person sees:\n${listOf(c)}\nIs one of these finished? Then tick it off now with todo, such as done: [1]. If not, just go on.]`;
 }
+// The list as it stands in a chat that was shortened. What it finished just before may not be ticked off yet, and the calls that did it are gone.
+const kept = (c) => (!c.todos?.length ? '' : `\n\nYour to-do list, which the person sees:\n${listOf(c)}${c.parent || !open(c) ? '' : '\nThis list is still in use, so do not make a new one. First tick off with todo what your notes say is finished, such as done: [1]. After that, tick off each step the moment it is finished.'}`);
+const remindSoon = (c) => { if (!c.parent) c.live.unticked = SOON; };
 // Whether the person wants something done, or only wants to know something.
 const WORK = /\b(?:make|create|write|build|add|fix|implement|change|code|generate|improve|remove|delete|update|refactor|install|do it)\b/i, TALK = /\b(?:show|explain|example|how (?:do|does|can|would|to)|what|why|don'?t (?:save|write|change))\b/i;
 // Only a question about going on or about what is meant, at the very end. A greeting or a question back in a talk is fine.
@@ -698,7 +702,7 @@ export async function shorten(c, now = false, keepThis = '') {
   // A model that turned out to need less memory than thought can be loaded again with room for a longer chat.
   const id = using(c), better = room(id); if (!isRemote(id) && stats.context && better > stats.context * 1.4 && size(c) > stats.context * 0.6) unload();
   const limit = budget(id); if (!now && (size(c) < limit - 1500 || c.messages.length < 4)) return;
-  if (!now) { c.counted = 0; if (trim(c.messages, limit * 0.2, () => size(c) < limit * 0.6)) { c.used = size(c); return; } }
+  if (!now) { c.counted = 0; if (trim(c.messages, limit * 0.2, () => size(c) < limit * 0.6)) { c.used = size(c); remindSoon(c); return; } }
   doing(c, 'Making room in the chat'); mend(c); await hooks(c, 'PreCompact', { trigger: now ? 'manual' : 'auto' }); const before = unpack(c.messages); let notes = '';
   const epoch = c.epoch || 0; if (!c.parent) { c.past = { ...(epoch && c.past?.[epoch - 1] && { [epoch - 1]: c.past[epoch - 1] }), [epoch]: c.messages }; c.epoch = epoch + 1; }
   if (c.messages.length > 2) try { await gate(c); const r = await model([...c.messages, { role: 'user', content: NOTES + (before && UPDATE) + (keepThis ? `\nThe person asks you to keep this above all: ${keepThis}` : '') }], toolsFor(c), { signal: c.live.abort.signal, model: id, think: settings.think !== false && setupOf(id)?.think !== false, maxTokens: 2500, onDelta: () => {} }); notes = clip((r.message.content || '').trim(), 3000); }
@@ -707,7 +711,7 @@ export async function shorten(c, now = false, keepThis = '') {
   notes ||= before; const recent = now ? [] : tail(c.messages, limit * 0.15), said = (c.parent ? [c.request] : c.items.filter((i) => i.kind === 'user' && !/^[/!#]/.test(i.text)).map((i) => i.text)).filter(Boolean), sure = facts(c.messages, said);
   const done = [...new Set(c.steps.flatMap((s) => s.files.map((f) => f.rel)))];
   const last = c.live.busy && c.request && !now ? `\n\nCarry on with what the person asked last:\n${clip(c.request, 2000)}` : '';
-  c.docs = []; c.messages = [{ role: 'system', content: rulesFor(c) }, { role: 'user', content: `${await opening(c)}\n\n---\n\nThis chat was shortened. ${pack(notes)}${sure && `\n\n${sure}`}${done.length ? `\n\nFiles changed so far: ${done.join(', ')}` : ''}${c.todos?.length ? `\n\nYour to-do list:\n${c.todos.map((t) => `- [${t.status}] ${t.text}`).join('\n')}` : ''}${last}` }];
+  remindSoon(c); c.docs = []; c.messages = [{ role: 'system', content: rulesFor(c) }, { role: 'user', content: `${await opening(c)}\n\n---\n\nThis chat was shortened. ${pack(notes)}${sure && `\n\n${sure}`}${done.length ? `\n\nFiles changed so far: ${done.join(', ')}` : ''}${last}${kept(c)}` }];
   if (recent.length) c.messages.push(...recent); else if (!last) c.messages.push({ role: 'assistant', content: 'I have my notes. What is next?' });
   // Only files it can still see count as read, because it has to know what it changes.
   c.counted = 0; c.used = size(c); c.seen = [...new Set(results(recent).filter((r) => r.name === 'read_file' && !/^(Error|\[Removed)/.test(r.text)).map((r) => { try { return safePath(c.folder, r.args.path).rel; } catch { return ''; } }).filter(Boolean))];
