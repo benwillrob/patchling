@@ -342,6 +342,7 @@ struct QuestionView: View {
             } else {
                 HStack(spacing: 10) {
                     Button(question.kind == "plan" ? "Not Yet" : "Don’t Allow") { answer("no") }.buttonStyle(.glass)
+                    if let f = question.reveal { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)]) }.buttonStyle(.glass) }
                     Spacer()
                     ForEach(options.dropFirst().reversed(), id: \.self) { o in Button(o) { answer("yes", o) }.buttonStyle(.glass) }
                     if let a = question.always, !a.isEmpty { Button(a) { answer("always") }.buttonStyle(.glass) }

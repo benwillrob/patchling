@@ -60,6 +60,8 @@ To let it use your other apps, switch on **Let it use apps on this Mac** in Sett
 
 To let it look at pictures, download and pick a **Vision model** under **Models**. The first time it looks at a window, macOS asks you to allow **Patchling Hands** under **Privacy & Security > Screen & System Audio Recording**.
 
+If **Patchling Hands** is not in that list, press **Show in Finder** in Patchling Code and drag it into the list. Leave **Patchling Code** itself switched off there.
+
 To keep an app, drag it into Applications.
 
 ### Patchling Code in the terminal

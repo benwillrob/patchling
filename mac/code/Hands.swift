@@ -3,7 +3,7 @@ import SwiftUI
 // Using other apps: the switch and the right for it in the settings, and the bar that shows when it happens.
 struct HandsSection: View {
     var store: Store, settings: EngineState.Settings
-    private struct Right: Decodable { var there: Bool, may: Bool }
+    private struct Right: Decodable { var there: Bool, may: Bool, app: String? }
     @State private var right: Right?
     var body: some View {
         Section {
@@ -14,7 +14,7 @@ struct HandsSection: View {
             if settings.computer, let r = right {
                 if !r.there { Label("This works only in the app from the Patchling project.", systemImage: "exclamationmark.triangle") }
                 else if r.may { Label("macOS allows it", systemImage: "checkmark.circle") }
-                else { LabeledContent { Button("Open the Setting") { Task { await store.send("ask-hands", [:]) } } } label: { Text("macOS has to allow it once"); Text("Switch on Patchling Hands under Accessibility.") } }
+                else { LabeledContent { HStack { if let f = r.app { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)]) } }; Button("Open the Setting") { Task { await store.send("ask-hands", [:]) } } } } label: { Text("macOS has to allow it once"); Text("Switch on Patchling Hands under Accessibility. If it is not in the list, drag it there from Finder.") } }
             }
             ForEach(settings.apps) { a in LabeledContent("Always allowed: \(a.name)") { Button("Forget") { Task { await store.send("forget-app", ["id": a.id]) } } } }
         } header: { Text("Other apps") } footer: { Text("It asks before it uses an app, unless it works alone, and always before it sends, buys or deletes something. It never uses Terminal, System Settings or password apps.") }

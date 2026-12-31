@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const program = () => process.env.PATCHLING_HANDS_PROGRAM || path.join(HERE, '../../../../Helpers/Patchling Hands.app/Contents/MacOS/hands');
+// The helper as the person sees it in Finder. macOS does not always put it in its list, so they may have to drag it there.
+export const helperApp = () => program().replace(/\/Contents\/MacOS\/[^/]+$/, '');
 export const there = () => process.platform === 'darwin' && fs.existsSync(program());
 
 // Apps it can never use, because they could run something outside the sandbox, answer the questions meant for the person,

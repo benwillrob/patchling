@@ -10,7 +10,7 @@ struct Item: Decodable, Identifiable, Equatable {
     var i: Int, v: Int, kind: String, text: String, name: String?, state: String?, result: String?, file: String?, added: Bool?, undone: Bool?, waiting: Bool?, internet: Bool?, pictures: [String]?
     var id: Int { i }
 }
-struct Question: Decodable, Equatable { var id: String, kind: String, title: String, always: String?, command: String?, options: [String]?, note: String? }
+struct Question: Decodable, Equatable { var id: String, kind: String, title: String, always: String?, command: String?, options: [String]?, note: String?, reveal: String? }
 struct Todo: Decodable, Equatable { var text: String, status: String }
 struct BackTask: Decodable, Equatable, Identifiable { var id: String, command: String, state: String }
 struct Command: Decodable, Equatable { var name: String, note: String, hint: String }

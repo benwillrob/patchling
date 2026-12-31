@@ -21,7 +21,7 @@ import { listFiles } from './project.js';
 import { asText, list as commandList } from './commands.js';
 import { stopTask } from './tasks.js';
 import { CUSTOM } from './custom.js';
-import { may, there } from './hands.js';
+import { helperApp, may, there } from './hands.js';
 import { getEyes, pickEyes, vision } from './eyes.js';
 import { result } from '../bench.js';
 import { keyOf, startTrials, stopTrials, trials } from './trials.js';
@@ -128,7 +128,7 @@ const api = {
   'POST block-internet': (_, b) => block(!!b.on),
   'POST free': () => { free(); unload(); },
   // Whether macOS lets the helper use other apps. Asking shows the window of macOS that leads to the right setting.
-  'GET hands': async () => ({ there: there(), may: await may() }),
+  'GET hands': async () => ({ there: there(), may: await may(), app: helperApp() }),
   'POST ask-hands': async () => { await may(true); },
   'POST forget-app': (_, b) => saveSettings({ apps: (settings.apps || []).filter((x) => x.id !== b.id) }),
   'POST pause-patchling': () => pausePatchling(),
