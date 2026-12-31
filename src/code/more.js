@@ -9,7 +9,7 @@ import { skillFile, skills } from './extras.js';
 import { callMcp, connect } from './mcp.js';
 import { checkUrl, find, page } from './web.js';
 import { outputOf, pidsOf, startTask, stopTask, windows } from './tasks.js';
-import { hands, may, maySee, never, picture, release, serious, there } from './hands.js';
+import { hands, helperApp, may, maySee, never, picture, release, serious, there } from './hands.js';
 import { eyes, lookAt, PICTURE } from './eyes.js';
 import { attached, lookAttached, picturesOf } from './pictures.js';
 import { hidden } from './custom.js';
@@ -170,7 +170,7 @@ async function letUse(c, app, a, item) {
 async function allowed(c, item, check, place) {
   for (let i = 0; !(await check(i === 0)); i++) {
     if (i > 2) { const text = 'macOS does not allow it yet. The person has to switch on Patchling Hands in System Settings.'; touch(item, { state: 'failed', result: text }); return { text: `Error: ${text}` }; }
-    const r = await ask(c, { item: item.i, kind: 'computer', title: 'macOS has to allow this once', options: ['Continue'], note: `Open System Settings, then Privacy & Security, then ${place}. Switch on Patchling Hands, and press Continue here.` }); if (r.allow !== 'yes') { touch(item, { state: 'refused' }); return { text: 'The person did not allow this now.', stop: true }; }
+    const r = await ask(c, { item: item.i, kind: 'computer', title: 'macOS has to allow this once', options: ['Continue'], note: `Open System Settings, then Privacy & Security, then ${place}. Switch on Patchling Hands. If it is not in the list, press Show in Finder and drag it into the list. Then press Continue here. Patchling Code itself does not need this, so leave it off.`, reveal: helperApp() }); if (r.allow !== 'yes') { touch(item, { state: 'refused' }); return { text: 'The person did not allow this now.', stop: true }; }
     release(); // some rights only count for a program that starts after they were given
   }
 }

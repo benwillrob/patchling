@@ -7,7 +7,7 @@ import { bin, project, plan, asked, told, talk } from './code.fake.js';
 import { settings } from '../src/config.js';
 import { stats } from '../src/model.js';
 import * as C from '../src/code/chat.js';
-import { borrowed, release } from '../src/code/hands.js';
+import { borrowed, helperApp, release } from '../src/code/hands.js';
 import { eyes, getEyes, lookAt, partOf, pickEyes } from '../src/code/eyes.js';
 
 // A red square of 8 by 8.
@@ -38,7 +38,8 @@ test('a window it opened can be looked at once macOS allows it, and apps only wh
   settings.eyes = SEES; settings.computer = true; const p = project('eyes3', { 'w.sh': 'sleep 20\n' }), c = C.create(p.dir); C.setMode(c.id, 'edits'); let times = 0;
   plan({ calls: [['run', { command: 'bash w.sh', window: true }]] }, see('window'), { say: 'A board.' }, see('Terminal'), see('Notes'), { say: 'A list.' }, see('b99'), { say: 'Done.' });
   const q = await talk(c, 'show it', (s) => { if (/macOS/.test(s.title) && ++times === 2) fs.writeFileSync(path.join(bin, 'maysee'), 'yes'); return 'yes'; });
-  assert.deepEqual(q.map((x) => x.title), ['Let this program open a window?', 'macOS has to allow this once', 'macOS has to allow this once', 'Let it use Notes?']); assert.match(q[1].note, /Screen & System Audio Recording/);
+  assert.deepEqual(q.map((x) => x.title), ['Let this program open a window?', 'macOS has to allow this once', 'macOS has to allow this once', 'Let it use Notes?']); assert.match(q[1].note, /Screen & System Audio Recording[^]*Show in Finder and drag it/); assert.equal(q[1].reveal, helperApp());
+  const was = process.env.PATCHLING_HANDS_PROGRAM; delete process.env.PATCHLING_HANDS_PROGRAM; try { assert.match(helperApp(), /\/Helpers\/Patchling Hands\.app$/); } finally { process.env.PATCHLING_HANDS_PROGRAM = was; }
   const all = asked(), log = fs.readFileSync(path.join(bin, 'hands.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.do === 'see'); assert.match(all[1].messages.at(-1).content, /look once now: see with picture b\d+/); assert.equal(urlOf(all[2]), 'data:image/png;base64,V0lORE9X');
   assert.ok(log[0].pids.length >= 2 && log[0].pids.every(Number.isInteger)); assert.equal(log[1].id, 'com.apple.Notes'); assert.equal(log.length, 2); assert.match(all[4].messages.at(-1).content, /only be used by the person/); assert.match(all.at(-1).messages.at(-1).content, /There is no picture "b99"\. Windows open now: b\d+ \(bash w\.sh\)/);
   C.remove(c.id); settings.computer = false;
