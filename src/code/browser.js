@@ -87,7 +87,7 @@ const FIND = (number, words) => `(() => {
 const value = async (b, expression, ms) => { const r = await b.send('Runtime.evaluate', { expression, returnByValue: true }, ms); if (r.exceptionDetails) throw new Error('The page could not be read.'); return r.result.value; };
 export const stuck = (e) => /does not answer/.test(e?.message);
 // A page that is stuck is given up on at once. Any other error only means that it is still changing to another page.
-async function settle(b, ms = 400) { await sleep(ms); for (let i = 0; i < 25 && (await value(b, 'document.readyState', 8000).catch((e) => { if (stuck(e)) throw e; return ''; })) !== 'complete'; i++) await sleep(200); }
+async function settle(b, ms = 400) { await sleep(ms); for (let i = 0; i < 25 && (await value(b, 'document.readyState').catch((e) => { if (stuck(e)) throw e; return ''; })) !== 'complete'; i++) await sleep(200); }
 const HERE = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)/;
 async function show(b) {
   const p = await value(b, LIST), said = [...new Set(b.said.splice(0))];
