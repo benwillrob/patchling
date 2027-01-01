@@ -36,6 +36,7 @@ ${hide.map((h) => `(deny file-write* (regex #"^${re}/${h}$"))\n${above(h).map((d
 (deny mach-lookup)
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.logger") (global-name "com.apple.system.notification_center")${network ? ' (global-name "com.apple.trustd.agent") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.dnssd.service")' : ''})
 ${browser ? `(allow mach-lookup (global-name-regex #"^com\\.google\\.Chrome\\.MachPortRendezvousServer\\."))\n(allow network* (subpath ${q(tmp)}))` : ''}
+${local?.nook ? `(allow file-read-data file-write* (subpath ${q(local.nook)}))\n(allow network* (subpath ${q(local.nook)}))` : ''}
 ${window || browser ? `(allow mach-lookup ${WINDOW.map((s) => `(global-name "com.apple.${s}")`).join(' ')})` : ''}
 (deny lsopen)
 (deny appleevent-send)
@@ -60,7 +61,7 @@ export async function runSandboxed(dir, command, options = {}) {
 export async function runIn(repo, tmp, command, { timeout = 120000, signal, ...options } = {}) {
   const { cmd, args, cwd, env } = wrap(repo, tmp, command, options); return exec(cmd, args, { cwd, env, timeout, signal });
 }
-// `local` lets it open a web address on this Mac, for a server being worked on, only one port when it is a number, or exactly { serve: a port it may open, reach: [ports it may use] }. `browser` lets Chrome open a page
+// `local` lets it open a web address on this Mac, for a server being worked on, only one port when it is a number, or exactly { serve: a port it may open, reach: [ports it may use], nook: a folder where its parts may talk to each other }. `browser` lets Chrome open a page
 // without a window: it has parts that talk to each other. `hide` lists files it may not read.
 export function wrap(repo, tmp, command, { network = false, read, write, git, local, window, browser, hide, extra = {} } = {}) {
   fs.mkdirSync(path.join(tmp, 'home'), { recursive: true });
