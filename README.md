@@ -261,6 +261,8 @@ You can also ask for it in the chat: "commit this and open a pull request". The 
 
 **What you may know from Claude Code** works here too: 38 commands such as `/plan`, `/review`, `/compact`, `/rewind` and `/loop`, `@file` and `!command`, to-do lists, helper agents, background commands, web search, MCP servers, hooks, skills, permission rules, and `AGENTS.md` or `CLAUDE.md` instructions. It reads the same `.claude` folder.
 
+**It has accessories**: programs by others that you can add on the **Accessories** page. The first one is [OpenClaw](https://openclaw.ai), an assistant that does tasks by itself and that you talk to in your browser. Nothing is downloaded or started until you choose it. It thinks with the model you picked in Patchling Code, so no cloud account is needed. It runs in the sandbox: it can only change its own folder, cannot read your projects or the rest of your home folder, and has no internet unless you switch that on. Your own chats go first when both want the model. It takes about 1 GB of disk space and up to 2 GB of memory while it runs, besides the model.
+
 **In the terminal**, after `npm link` in this folder:
 
 ```bash
@@ -284,7 +286,7 @@ Both apps can be open together. They share downloaded models and take turns, so 
 - `mac/`: Patchling's window in SwiftUI. `mac/code/`: Patchling Code's window.
 - `mac/hands/`: the small helper that uses other apps. It is a program of its own, so nothing a model writes gets that right.
 - `src/`: the engine, a small Node server without dependencies that each app starts on 127.0.0.1. `agent.js` runs the steps of a fix, `sandbox.js` contains commands, `model.js` manages memory, `shop.js` is the model shop.
-- `src/code/`: Patchling Code's engine. `chat.js` runs a conversation, `map.js` makes the project map, `edits.js` applies edits, `snap.js` keeps snapshots, `git.js` and `hub.js` do git and GitHub, `cli.js` is the terminal version.
+- `src/code/`: Patchling Code's engine. `chat.js` runs a conversation, `map.js` makes the project map, `edits.js` applies edits, `snap.js` keeps snapshots, `git.js` and `hub.js` do git and GitHub, `accessories.js` adds programs such as OpenClaw and `door.js` lets them use the model, `cli.js` is the terminal version.
 - `npm test` runs the tests. No model is needed for them.
 
 ## Thanks

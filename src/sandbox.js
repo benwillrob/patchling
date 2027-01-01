@@ -24,7 +24,7 @@ function profile(repo, tmp, network, { read = [], write = true, git = false, loc
 (allow default)
 (deny network*)
 ${network ? '(allow network-outbound (remote tcp "*:443") (remote tcp "*:80") (literal "/private/var/run/mDNSResponder"))' : ''}
-${typeof local === 'number' ? `(allow network-outbound (remote ip "localhost:${local}"))` : local ? '(allow network-bind (local ip "*:*"))\n(allow network-inbound (local ip "localhost:*"))\n(allow network-outbound (remote ip "localhost:*"))' : ''}
+${local?.serve ? `(allow network-bind (local ip "localhost:${local.serve}"))\n(allow network-inbound (local ip "localhost:${local.serve}"))\n${local.reach.map((p) => `(allow network-outbound (remote ip "localhost:${p}"))`).join('\n')}` : typeof local === 'number' ? `(allow network-outbound (remote ip "localhost:${local}"))` : local ? '(allow network-bind (local ip "*:*"))\n(allow network-inbound (local ip "localhost:*"))\n(allow network-outbound (remote ip "localhost:*"))' : ''}
 (deny file-read-data (subpath ${q(home)}) (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
 (allow file-read-data ${toolchains} ${[...read, repo, tmp].map((d) => `(subpath ${q(d)})`).join(' ')})
 ${hide.map((h) => `(deny file-read-data (regex #"^${re}/${h}$"))`).join('\n')}
@@ -60,7 +60,7 @@ export async function runSandboxed(dir, command, options = {}) {
 export async function runIn(repo, tmp, command, { timeout = 120000, signal, ...options } = {}) {
   const { cmd, args, cwd, env } = wrap(repo, tmp, command, options); return exec(cmd, args, { cwd, env, timeout, signal });
 }
-// `local` lets it open a web address on this Mac, for a server being worked on, or only one port when it is a number. `browser` lets Chrome open a page
+// `local` lets it open a web address on this Mac, for a server being worked on, only one port when it is a number, or exactly { serve: a port it may open, reach: [ports it may use] }. `browser` lets Chrome open a page
 // without a window: it has parts that talk to each other. `hide` lists files it may not read.
 export function wrap(repo, tmp, command, { network = false, read, write, git, local, window, browser, hide, extra = {} } = {}) {
   fs.mkdirSync(path.join(tmp, 'home'), { recursive: true });

@@ -60,13 +60,13 @@ struct EngineState: Decodable {
     // The model on the team's own server, and whether this app may go online.
     struct Server: Decodable, Equatable { var url: String, name: String, context: Int, sees: Bool, inUse: Bool }
     struct Internet: Decodable, Equatable { var blocked: Bool, locked: Bool, server: String, problem: String }
-    var server: Server?, internet: Internet
+    var server: Server?, internet: Internet, accessories: [Accessory]
     var model: Model, caffeine: Bool, room: Room, download: Download, trials: Trials, maxMemoryGB: Double, comfortGB: Double, leastGB: Double, settings: Settings, folders: [Folder], chats: [Chat]
 }
 struct Failure: LocalizedError { var errorDescription: String? }
 private struct ErrorBody: Decodable { var error: String }
 struct Empty: Decodable {}
-enum Selection: Hashable { case chat(String), models }
+enum Selection: Hashable { case chat(String), models, accessories }
 
 @MainActor @Observable final class Store {
     static let shared = Store()

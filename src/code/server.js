@@ -29,6 +29,7 @@ import { stopSetup } from '../setup.js';
 import * as P from './gitpanel.js';
 import { diffOf, show } from './git.js';
 import { logout, repos } from './hub.js';
+import * as A from './accessories.js';
 
 const PORT = +process.env.PATCHLING_CODE_PORT || 4318;
 const same = (a) => { const x = Buffer.from(String(a || '')), y = Buffer.from(token); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -44,10 +45,10 @@ async function pausePatchling() {
 }
 const at = (gb) => room(modelPath(), gb);
 // A model that was just downloaded is tried out right away when nothing else needs the memory. Otherwise that happens before its first chat.
-const free = () => { if (trials.running) throw new Error('Your models are being tested. Stop that first.'); if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); };
+const free = () => { if (trials.running) throw new Error('Your models are being tested. Stop that first.'); if ([...C.chats.values()].some((c) => c.live.busy)) throw new Error('A chat is still working. Stop it first.'); if (A.working()) throw new Error('An accessory is still using the model. Stop it first.'); };
 const helpers = helperApi({ need: needOnline, free, test: (m) => startTrials('helper', [m]) });
 const open = (f) => { if (!(settings.folders || []).includes(f)) throw new Error('That folder is not open in Patchling Code.'); return f; };
-const idle = () => !trials.running && ![...C.chats.values()].some((c) => c.live.busy);
+const idle = () => !trials.running && !A.working() && ![...C.chats.values()].some((c) => c.live.busy);
 arrived.tell = async (dir, what) => {
   try {
     if (what?.after) return void (idle() && await helpers.measure(what)); // a helper, which is measured right away
@@ -59,7 +60,7 @@ const api = {
   'GET state': () => ({
     model: { state: stats.state, memoryGB: stats.memoryGB, peakGB: stats.peakGB, gpu: stats.gpu, cpu: stats.cpu, otherGPU: stats.otherGPU, onGPU: stats.onGPU, name: nameNow(), id: modelPath(), speed: stats.tokensPerSecond, waitingFor: stats.waitingFor || '' },
     server: settings.server ? { url: settings.server.url, name: settings.server.name, context: settings.server.context, sees: !!settings.server.sees, inUse: isRemote(modelPath()) } : null, internet: internet(),
-    caffeine: awake(), download, trials, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
+    accessories: A.list(), caffeine: awake(), download, trials, maxMemoryGB, comfortGB: advice(comfortableGB), leastGB: advice(smallestGB),
     room: isRemote(modelPath()) ? { baseGB: 0, perToken: 0, most: roomOf() } : at(maxMemoryGB) ? { baseGB: 0, perToken: 0, most: at(settings.memoryCapGB) } : { baseGB: weightsGB(modelPath()) + (measured(modelPath()).overheadGB ?? 1), perToken: PER_TOKEN, most: settings.maxContext },
     settings: { memoryCapGB: settings.memoryCapGB, mode: settings.mode || 'auto', think: settings.think !== false, idleSeconds: settings.idleSeconds, style: settings.style || 'normal', custom: CUSTOM, computer: !!settings.computer, apps: settings.apps || [] },
     folders: (settings.folders || []).map((f) => ({ path: f, name: path.basename(f), there: fs.existsSync(f), allowed: settings.allowed?.[f] || [] })),
@@ -126,6 +127,13 @@ const api = {
   'POST use-server': () => pickRemote(),
   'POST leave-server': () => leave(),
   'POST block-internet': (_, b) => block(!!b.on),
+  // Programs by others, such as OpenClaw. They download and start in the background, and the state above tells how it goes.
+  'POST get-accessory': (_, b) => { A.install(String(b.id)); },
+  'POST start-accessory': (_, b) => { A.start(String(b.id)).catch(() => {}); },
+  'POST stop-accessory': (_, b) => A.stop(String(b.id)),
+  'POST open-accessory': (_, b) => ({ url: A.address(String(b.id)) }),
+  'POST accessory-online': (_, b) => { if (b.on) needOnline(); A.setOnline(String(b.id), !!b.on).catch(() => {}); },
+  'POST remove-accessory': (_, b) => A.remove(String(b.id), !!b.files),
   'POST free': () => { free(); unload(); },
   // Whether macOS lets the helper use other apps. Asking shows the window of macOS that leads to the right setting.
   'GET hands': async () => ({ there: there(), may: await may() }),

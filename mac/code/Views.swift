@@ -10,6 +10,7 @@ struct ContentView: View {
                 switch store.selection {
                 case .chat(let id): ChatView(store: store, id: id).id(id)
                 case .models: ModelsView(store: store)
+                case .accessories: AccessoriesView(store: store)
                 case nil: Welcome(store: store)
                 }
             }
@@ -47,6 +48,7 @@ struct Sidebar: View {
     var body: some View {
         List(selection: $store.selection) {
             Label("Models", systemImage: "cpu").tag(Selection.models)
+            Label("Accessories", systemImage: "puzzlepiece.extension").tag(Selection.accessories)
             ForEach(store.state?.folders ?? []) { f in
                 Section {
                     let chats = store.chats.filter { $0.folder == f.path && (find.isEmpty || $0.name.localizedCaseInsensitiveContains(find)) }
