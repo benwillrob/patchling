@@ -56,11 +56,11 @@ sh mac/code/build.sh && open "Patchling Code.app"
 
 **In Patchling Code:** pick a model under **Models**, then press **Open Folder**. It needs no GitHub account.
 
+To add OpenClaw, open **Accessories**, press **Download**, then **Start** and **Open**. It needs Node.js 24.16 or newer, or 26.1 or newer (`brew upgrade node`), and a model with room for at least 16,000 tokens. What it makes is in its own folder, under **Show Its Folder**.
+
 To let it use your other apps, switch on **Let it use apps on this Mac** in Settings. macOS then asks you once to allow **Patchling Hands** under **Privacy & Security > Accessibility**.
 
 To let it look at pictures, download and pick a **Vision model** under **Models**. The first time it looks at a window, macOS asks you to allow **Patchling Hands** under **Privacy & Security > Screen & System Audio Recording**.
-
-To add OpenClaw, open **Accessories**, press **Download**, then **Start** and **Open**. It needs Node.js 24.16 or newer, or 26.1 or newer (`brew upgrade node`), and a model with room for at least 16,000 tokens. What it makes is in its own folder, under **Show Its Folder**.
 
 To keep an app, drag it into Applications.
 
