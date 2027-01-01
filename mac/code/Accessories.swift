@@ -1,7 +1,9 @@
 import SwiftUI
 
-// A program by others that can be added, such as OpenClaw. `state` is none, downloading, off, starting, running or stopping.
+// A program by others that can be added. One of kind "page", such as OpenClaw, opens in the browser. One of kind "tool" gives the
+// chats more tools. `state` is none, downloading, off, starting, running, stopping, or on for a tool.
 struct Accessory: Decodable, Identifiable, Equatable {
+    var kind: String, asks: Bool, onlineNote: String
     var id: String, name: String, by: String, note: String, page: String, licence: String, sizeGB: Double, version: String, update: String, state: String, problem: String, online: Bool, files: String, left: Bool, blocked: String
 }
 
@@ -12,11 +14,10 @@ struct AccessoriesView: View {
 
     var body: some View {
         List {
-            Section {
-                ForEach(store.state?.accessories ?? []) { a in row(a) }
-            } header: { Text("Accessories") } footer: {
-                Text("Programs made by others. Nothing is downloaded or started until you choose it. They use the model you picked in Models, can only change files in their own folder, and cannot read your projects.").fixedSize(horizontal: false, vertical: true)
-            }
+            // A row and not a footer, because a footer is cut off in a narrow window, and this has to be read.
+            Text("Programs made by others. Nothing is downloaded or started until you choose it. They can only change files in their own folder, and cannot read your project folders.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 5)
+            group("Tools for your chats", "tool")
+            group("Assistants", "page")
         }
         .listStyle(.inset).navigationTitle("Accessories").navigationSubtitle("")
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { a in
@@ -25,13 +26,16 @@ struct AccessoriesView: View {
         } message: { a in Text("Its files are what \(a.name) made, its settings and what it remembers.") }
     }
 
+    @ViewBuilder private func group(_ title: String, _ kind: String) -> some View { Section(title) { ForEach((store.state?.accessories ?? []).filter { $0.kind == kind }) { a in row(a) } } }
+    private func size(_ a: Accessory) -> String { a.sizeGB < 0.5 ? "\(Int((a.sizeGB * 1000).rounded())) MB" : "\(a.sizeGB.formatted(.number.precision(.fractionLength(1)))) GB, and up to 2 GB of memory while it runs" }
+
     @ViewBuilder private func row(_ a: Accessory) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(a.name).fontWeight(.medium)
                     Text(a.note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text(a.version.isEmpty ? "By \(a.by), \(a.licence) licence. About \(a.sizeGB.formatted(.number.precision(.fractionLength(1)))) GB, and up to 2 GB of memory while it runs" : "By \(a.by). Version \(a.version)").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(a.version.isEmpty ? "By \(a.by), \(a.licence) licence. About \(size(a))" : "By \(a.by). Version \(a.version)").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !a.blocked.isEmpty { Text(a.blocked).font(.callout).foregroundStyle(.orange) }
                     if !a.problem.isEmpty { Label(a.problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
                 }
@@ -40,14 +44,14 @@ struct AccessoriesView: View {
                 buttons(a)
             }
             if !a.version.isEmpty {
-                Toggle(isOn: Binding(get: { a.online }, set: { v in Task { await store.send("accessory-online", ["id": a.id, "on": v]) } })) {
+                if a.asks { Toggle(isOn: Binding(get: { a.online }, set: { v in Task { await store.send("accessory-online", ["id": a.id, "on": v]) } })) {
                     Text("Let it use the internet")
-                    Text(blocked ? "Internet access is blocked on the Models page." : "Needed for web pages and chat apps. It can then also send out what is in its own folder. Changing this restarts it.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }.toggleStyle(.switch).disabled(blocked || ["starting", "stopping", "downloading"].contains(a.state))
+                    Text(blocked ? "Internet access is blocked on the Models page." : a.onlineNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.toggleStyle(.switch).disabled(blocked || ["starting", "stopping", "downloading"].contains(a.state)) }
                 HStack(spacing: 10) {
                     if !a.files.isEmpty { Button("Show Its Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: a.files)) } }
                     if !a.update.isEmpty { Button("Update to \(a.update)") { Task { await store.send("get-accessory", ["id": a.id]) } }.disabled(a.state != "off" || blocked) }
-                    Button("Remove…") { removing = a }.disabled(!["off", "running"].contains(a.state))
+                    Button("Remove…") { removing = a }.disabled(!["off", "running", "on"].contains(a.state))
                 }
             }
         }.padding(.vertical, 6)
@@ -59,7 +63,8 @@ struct AccessoriesView: View {
         case "starting": ProgressView().controlSize(.small).accessibilityLabel("Starting \(a.name)"); Button("Stop") { stop(a) }
         case "stopping": ProgressView().controlSize(.small).accessibilityLabel("Stopping \(a.name)")
         case "running": Button("Open") { open(a) }.keyboardShortcut(.defaultAction).accessibilityLabel("Open \(a.name) in your browser"); Button("Stop") { stop(a) }
-        default: Button("Start") { Task { await store.send("start-accessory", ["id": a.id]) } }.accessibilityLabel("Start \(a.name)")
+        case "on": Label("On", systemImage: "checkmark").foregroundStyle(.secondary); Button("Turn Off") { stop(a) }.accessibilityLabel("Turn off \(a.name)")
+        default: Button(a.kind == "tool" ? "Turn On" : "Start") { Task { await store.send("start-accessory", ["id": a.id]) } }.disabled(a.kind == "tool" && (blocked || !a.blocked.isEmpty)).accessibilityLabel(a.kind == "tool" ? "Turn on \(a.name)" : "Start \(a.name)")
         }
     }
     private func stop(_ a: Accessory) { Task { await store.send("stop-accessory", ["id": a.id]) } }

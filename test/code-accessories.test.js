@@ -87,3 +87,28 @@ test('messages are put in the form small models accept', () => {
   const m = plain([{ role: 'developer', content: 'a' }, { role: 'system', content: 'b' }, { role: 'user', content: [{ type: 'text', text: 'c' }, { type: 'image_url' }] }, { role: 'user', content: 'd' }, { role: 'assistant', content: null, tool_calls: [{ id: '1', function: { name: 'x', arguments: '{broken' } }] }, { role: 'tool', tool_call_id: '1', content: 'e' }, { role: 'system', content: 'f' }]);
   assert.deepEqual(m.map((k) => k.role), ['system', 'user', 'assistant', 'tool', 'user']); assert.equal(m[0].content, 'a\n\nb'); assert.match(m[1].content, /cannot see\]\n\nd$/); assert.equal(m[2].tool_calls[0].function.arguments, '{}'); assert.equal(m[2].content, '');
 });
+
+// ---- The ones that give chats more tools
+const tool = A.CATALOG.find((k) => k.id === 'context7'), play = A.CATALOG.find((k) => k.id === 'playwright'), state = (k) => A.list().find((y) => y.id === k.id);
+const SERVER = `import fs from 'node:fs'; import readline from 'node:readline'; const tries = {}; for (const [n, f] of [['home', () => fs.readFileSync(${JSON.stringify(secret)})], ['itself', () => fs.writeFileSync(new URL('./x', import.meta.url), 'x')]]) try { f(); tries[n] = 'yes'; } catch (e) { tries[n] = e.code; }
+readline.createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.id === undefined) return; const result = m.method === 'tools/list' ? { tools: [{ name: 'docs', description: 'Finds documentation' }] } : m.method === 'initialize' ? {} : { content: [{ type: 'text', text: 'found ' + JSON.stringify({ ...tries, pid: process.pid }) }] }; console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result })); });`;
+const sell = (k, main) => fs.writeFileSync(path.join(shop, 'npm'), `#!/bin/sh\nmkdir -p "$(dirname node_modules/${k.pkg}/${k.main})" && cat > node_modules/${k.pkg}/${k.main} <<'EOF'\n${main}\nEOF\necho '{"type":"module","version":"${k.version}"}' > node_modules/${k.pkg}/package.json\necho '{"packages":{"node_modules/${k.pkg}":{"integrity":"${k.integrity}"}}}' > package-lock.json\n`, { mode: 0o755 });
+test('a tool is there for every chat once it is switched on, in the sandbox, and gone when it is off', async () => {
+  sell(tool, SERVER); await A.install(tool.id); assert.equal(state(tool).state, 'off', state(tool).problem); const c = C.create(project('tools').dir, 'ask');
+  plan({ say: 'hi' }); await talk(c, 'hi'); assert.ok(!asked()[0].tools.some((t) => t.function.name === 'mcp'));
+  await A.start(tool.id); assert.equal(state(tool).state, 'on', state(tool).problem); plan({ calls: [['mcp', { server: 'context7', tool: 'docs', arguments: {} }]] }, { say: 'ok' }); let note = ''; const q = await talk(C.create(c.folder, 'ask'), 'look it up', (k) => { note = k.note; return 'yes'; });
+  assert.equal(q[0].kind, 'mcp'); assert.match(note, /runs in the sandbox/); assert.match(JSON.stringify(asked()[0].messages), /context7:.*docs: Finds documentation/); const said = JSON.parse(asked()[1].messages.at(-1).content.match(/found (.*)/)[1]); if (real) { assert.equal(said.home, 'EPERM'); assert.equal(said.itself, 'EPERM'); }
+  await A.stop(tool.id); assert.equal(state(tool).state, 'off'); await wait(100); assert.throws(() => process.kill(said.pid, 0)); plan({ say: 'hi' }); await talk(c, 'again'); assert.ok(!asked()[0].tools.some((t) => t.function.name === 'mcp')); await assert.rejects(A.setOnline(tool.id, true), /no such choice/);
+});
+test('a tool that does not start stays off and says why, and none starts while the internet is blocked', async () => {
+  sell(tool, `console.error('it broke'); process.exit(2);`); await A.install(tool.id); await A.start(tool.id); assert.equal(state(tool).state, 'off'); assert.match(state(tool).problem, /did not start.*it broke/);
+  P.block(true); assert.throws(() => A.start(tool.id), /blocked/); P.block(false); await A.remove(tool.id, true); assert.equal(state(tool).state, 'none'); assert.equal(state(tool).left, false);
+});
+test('Playwright needs Chrome, and its Chrome reaches only this Mac until it may go online', async () => {
+  assert.match(state(play).blocked, /Chrome/); assert.throws(() => A.install(play.id), /Chrome/);
+  const site = http.createServer((q, r) => r.end('mine')); await new Promise((ok) => site.listen(0, '127.0.0.1', ok)); fs.mkdirSync(path.join(HOME, 'accessories/playwright/data'), { recursive: true });
+  const o = await play.launch(play), c = JSON.parse(fs.readFileSync(o.args[1])), { server, username, password } = c.browser.launchOptions.proxy, get = (url, pass = password) => new Promise((ok) => http.get({ host: '127.0.0.1', port: new URL(server).port, path: url, headers: { host: new URL(url).host, 'proxy-authorization': `Basic ${Buffer.from(`${username}:${pass}`).toString('base64')}` } }, (r) => { r.resume(); ok(r.statusCode); }));
+  fs.mkdirSync(path.join(HOME, 'accessories/playwright/data/output')); fs.writeFileSync(path.join(HOME, 'accessories/playwright/data/output/page-1.yml'), '- button "Buy"'); assert.match(play.reads(play, 'x\n- [Snapshot](output/page-1.yml)'), /button "Buy"/); assert.match(play.reads(play, '- [Snapshot](output/none.yml)'), /none\.yml/);
+  assert.equal(c.browser.launchOptions.proxy.bypass, '<-loopback>'); assert.equal(o.options.local, +new URL(server).port); assert.ok(!o.options.network); const mine = `http://127.0.0.1:${site.address().port}/`;
+  assert.equal(await get(mine), 200); assert.equal(await get(mine, 'x'), 407); assert.equal(await get('http://example.com/'), 403); o.end(); assert.ok(!fs.existsSync(o.args[1])); site.close();
+});

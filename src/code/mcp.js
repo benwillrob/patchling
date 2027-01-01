@@ -6,15 +6,16 @@ import { needOnline } from './policy.js';
 
 // Speaks to MCP servers: programs or web addresses that give the model more tools. They run with the person's own rights,
 // not in the sandbox, so only servers the person agreed to are ever started, and each tool is asked about first.
+// Those of accessories.js do run in the sandbox: `launch` says how.
 const VERSION = '2025-06-18', live = new Map();
-const keyOf = (s, repo) => JSON.stringify([repo, s.name, s.command, s.args, s.env, s.url, s.headers]);
+const keyOf = (s, repo) => JSON.stringify([repo, s.name, s.from === 'accessory', s.command, s.args, s.env, s.url, s.headers]);
 const within = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(`${what} did not answer in time.`)), ms); })]).finally(() => clearTimeout(t)); };
 
-function program(s, repo) {
-  const p = spawn(expand(s.command), (s.args || []).map((a) => expand(a)), { cwd: repo, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...Object.fromEntries(Object.entries(s.env || {}).map(([k, v]) => [k, expand(v)])) } });
+function program(s, repo, w) {
+  const p = w ? spawn(w.cmd, w.args, { cwd: w.cwd, env: w.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] }) : spawn(expand(s.command), (s.args || []).map((a) => expand(a)), { cwd: repo, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...Object.fromEntries(Object.entries(s.env || {}).map(([k, v]) => [k, expand(v)])) } });
   const asked = new Map(); let n = 0, rest = '', said = '', gone = '';
   const end = (why) => { gone ||= why; for (const a of asked.values()) a.no(new Error(gone)); asked.clear(); };
-  p.on('error', (e) => end(`${s.name} could not start: ${e.message}`)); p.stdin.on('error', () => {});
+  p.on('exit', () => w?.stop(p)); p.on('error', (e) => end(`${s.name} could not start: ${e.message}`)); p.stdin.on('error', () => {});
   p.on('exit', (code) => end(`${s.name} stopped${code ? ` with code ${code}` : ''}. ${clip(said.trim(), 500)}`));
   p.stderr.setEncoding('utf8').on('data', (d) => { said = (said + d).slice(-2000); });
   p.stdout.setEncoding('utf8').on('data', (d) => {
@@ -23,7 +24,7 @@ function program(s, repo) {
       if (m.method && m.id !== undefined) p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...(m.method === 'ping' ? { result: {} } : { error: { code: -32601, message: 'Not supported' } }) }) + '\n');
       else if (asked.has(m.id)) { const a = asked.get(m.id); asked.delete(m.id); m.error ? a.no(new Error(m.error.message || 'It failed.')) : a.ok(m.result || {}); } }
   });
-  return { alive: () => !gone, close: () => { end(`${s.name} was stopped.`); try { process.kill(-p.pid, 'SIGTERM'); } catch {} },
+  return { alive: () => !gone, close: () => { end(`${s.name} was stopped.`); if (w) w.stop(p); else try { process.kill(-p.pid, 'SIGTERM'); } catch {} },
     tell: (method, params) => { if (!gone) p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n'); },
     ask: (method, params) => new Promise((ok, no) => { if (gone) return no(new Error(gone)); asked.set(++n, { ok, no }); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n'); }) };
 }
@@ -42,7 +43,7 @@ function address(s) {
   return { alive: () => true, close: () => {}, tell: (method, params) => post({ jsonrpc: '2.0', method, params }).catch(() => {}), ask: (method, params) => post({ jsonrpc: '2.0', id: ++n, method, params }) };
 }
 async function start(s, repo) {
-  const c = s.url ? address(s) : program(s, repo);
+  const c = s.url ? address(s) : program(s, repo, s.launch && await s.launch());
   try {
     await within(c.ask('initialize', { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: 'patchling-code', version: '1' } }), 30000, s.name); await c.tell('notifications/initialized');
     const tools = []; let cursor; do { const r = await within(c.ask('tools/list', cursor ? { cursor } : {}), 30000, s.name); tools.push(...(r.tools || [])); cursor = r.nextCursor; } while (cursor && tools.length < 300);
@@ -61,8 +62,9 @@ export async function callMcp(s, repo, tool, args, signal) {
   const stop = new Promise((_, no) => signal?.addEventListener('abort', () => no(new Error('stopped')), { once: true }));
   const r = await within(Promise.race([c.ask('tools/call', { name: tool, arguments: args || {} }), stop]), 180000, s.name);
   const text = (r.content || []).map((x) => (x.type === 'text' ? x.text : x.type === 'resource' ? x.resource?.text || `[${x.resource?.uri}]` : x.type === 'resource_link' ? x.uri : `[${x.type}, which this model cannot see]`)).join('\n') || (r.structuredContent ? JSON.stringify(r.structuredContent) : 'Done.');
-  if (r.isError) throw new Error(text); return text;
+  if (r.isError) throw new Error(text); return s.reads ? s.reads(text) : text;
 }
 export function closeAll(repo) { for (const [k, e] of live) if (!repo || e.repo === repo) { live.delete(k); e.ready.then((c) => c.close(), () => {}); e.server?.close(); } }
+export function closeNamed(name) { for (const [k, e] of live) if (e.name === name) { live.delete(k); e.ready.then((c) => c.close(), () => {}); e.server?.close(); } }
 process.on('exit', () => closeAll());
 export const about = (t) => `${t.name}: ${String(t.description || '').split('\n')[0].slice(0, 100)}`;

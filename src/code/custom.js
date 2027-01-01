@@ -11,6 +11,7 @@ import { clip } from '../tools.js';
 export const CUSTOM = path.join(HOME, 'custom.json');
 const json = (repo, rel) => { try { const f = fs.realpathSync(path.join(repo, rel)); return f.startsWith(fs.realpathSync(repo) + path.sep) ? readJSON(f, {}) || {} : {}; } catch { return {}; } };
 const list = (x) => (Array.isArray(x) ? x.filter((r) => typeof r === 'string') : []);
+export const added = { servers: () => [] }; // tools the person switched on under Accessories, see accessories.js
 export const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop', 'PreCompact', 'Notification'];
 const hooksOf = (s) => EVENTS.flatMap((event) => (Array.isArray(s.hooks?.[event]) ? s.hooks[event] : []).flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks : []).filter((h) => h?.type === 'command' && typeof h.command === 'string').map((h) => ({ event, matcher: String(g.matcher ?? ''), command: h.command, timeout: Math.min(120, +h.timeout || 60) }))));
 const serversOf = (m, from) => Object.entries(m && typeof m === 'object' ? m : {}).filter(([n, s]) => /^[\w.-]{1,60}$/.test(n) && s && (typeof s.command === 'string' || typeof s.url === 'string')).map(([name, s]) => ({ ...s, name, from }));
@@ -21,7 +22,8 @@ export function custom(repo) {
   const wants = [...hooks.map((h) => `Hook, ${h.event}: ${h.command}`), ...servers.map((s) => `MCP server ${s.name}: ${s.url || [s.command, ...(s.args || [])].join(' ')}${s.env ? ` (sets ${Object.keys(s.env).join(', ')})` : ''}`), ...allow.map((r) => `Always allow: ${r}`)];
   const hash = wants.length ? crypto.createHash('sha256').update(JSON.stringify([hooks, servers, allow])).digest('hex') : '', said = settings.trusted?.[repo], ok = !!hash && said?.hash === hash && said.yes === true;
   const all = [own, ...theirs], from = (k) => all.flatMap((s) => list(s.permissions?.[k]));
-  return { deny: from('deny'), ask: from('ask'), allow: [...list(own.permissions?.allow), ...(ok ? allow : [])], hooks: [...hooksOf(own), ...(ok ? hooks : [])], servers: [...serversOf(own.mcpServers, 'you'), ...(ok ? servers : [])], wants, hash, trusted: ok, open: !!hash && said?.hash !== hash };
+  const servers_ = [...serversOf(own.mcpServers, 'you'), ...(ok ? servers : [])];
+  return { deny: from('deny'), ask: from('ask'), allow: [...list(own.permissions?.allow), ...(ok ? allow : [])], hooks: [...hooksOf(own), ...(ok ? hooks : [])], servers: [...servers_, ...added.servers().filter((s) => !servers_.some((x) => x.name === s.name))], wants, hash, trusted: ok, open: !!hash && said?.hash !== hash };
 }
 export function trust(repo, hash, yes) { const { [repo]: gone, ...rest } = settings.trusted || {}; saveSettings({ trusted: hash ? { ...rest, [repo]: { hash, yes } } : rest }); }
 export function editCustom(change) { const now = readJSON(CUSTOM, {}) || {}; change(now); writeJSON(CUSTOM, now); }
