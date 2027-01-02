@@ -1,0 +1,99 @@
+# How Patchling works
+
+[Back to the README](../README.md)
+
+Pick a repo, press **Fix** on an issue, and carry on with other work. To have it pick up issues by itself, turn on "Fix issues labelled patchling automatically" under a repo's options. You review each change, then open a draft pull request.
+
+Closing the window leaves it working; the menu bar item shows its status and how many fixes are waiting for review. Quit from there to stop everything.
+
+## How it works: a rigid structure for smaller models
+
+Most coding agents hand a model a whole repository and let it decide what to do. Large cloud models cope with that. A small model that fits on a laptop does not: it reads file after file, loses track, and thinks at length about things that do not matter.
+
+Patchling does one job, fixing a GitHub issue, so it does not need that freedom. The app runs a fixed procedure and does everything that ordinary code can do. The model only gets small, specific questions about small pieces of code.
+
+| Step | What the app does | What the model does |
+|---|---|---|
+| **1. Understand** | Scans the code for known causes of this kind of problem | Guesses the technical cause, in two lines |
+| **2. Locate** | Ranks every file and function against the issue, then shows the best eight | Answers a multiple choice question: which one is the cause? |
+| **3. Inspect** | Only if those picks were wrong: opens one suspect file at a time, function by function | Answers whether the cause is there |
+| **4. Solve** | Applies the edit, runs the tests, sends back what failed | Writes the smallest change that fixes the cause |
+| **5. Confirm** | Makes the reported bug happen before the fix and checks that it is gone after. Checks that a new test fails without the fix and passes with it | Writes the lines that show the bug. Reviews the change, only if neither check could run |
+
+If a pick turns out to be wrong, the model picks again without it. After three wrong picks Patchling takes the slower way and inspects whole suspects, and then makes a new guess that knows what was ruled out. Fixes that are not confirmed always wait for you.
+
+The structure is strict on purpose:
+
+- **Functions, not files.** In one real case, that meant about 1,800 tokens to read instead of 13,400 for the whole file.
+- **Multiple choice, not open questions.** Picking a number takes a few words, where exploring takes many steps.
+- **Limited thinking.** None while looking things up, and a capped amount before solving. If it runs over, Patchling keeps what the model worked out.
+- **No wandering.** Inspect has a small number of steps. Once the model names a cause it has to answer, and it is not sent code it already has. In Solve, the app refuses more look-ups after the fifth, and ends the step if the model keeps asking.
+- **Every place, one at a time.** When an issue names the lines that have to change, each of them is looked at and changed on its own. When the check says something is still missing, that is added too, up to four times.
+- **Fresh starts.** Each step is its own short conversation, so little memory is needed.
+
+The trade-off is that Patchling only does this one thing. It is not a general coding assistant, and a bug spread across many files can still be too much for a small model.
+
+## Models
+
+The **Models** page lists MLX and GGUF models from Hugging Face, LM Studio and Ollama, and recommends one together with a memory limit. The advice follows your Mac: its chip, total and free memory, and which models you have. It never loads a model to do this.
+
+Speeds start as estimates from the chip and the model files. After a few steps with a model, Patchling uses the speed and memory it measured on your Mac instead, and adjusts its estimates for the others to match. It cannot tell how good a model is at fixing bugs; it assumes larger is more capable.
+
+## Finding the bug
+
+Before the model reads anything, Patchling ranks the repository's files against the issue and gives it a short list with line numbers. This is plain word matching: no model, usually under a second. It also looks for code that often causes the kind of problem reported, such as a timer that never stops when a laptop runs hot. Replaying 81 past Homebrew fixes from their commit titles, the changed file was ranked first out of about 1,000 for 48% of them, and in the top 6 for 83%.
+
+## Memory
+
+- The model loads only when there is an issue to fix, and unloads after 60 idle seconds.
+- The limit is 8 GB by default. Click the memory gauge to change it, even during a fix; it shows the best setting for the model in use. Before each step Patchling works out how much conversation fits, from the model's size, what it has measured so far and how much memory the Mac has free. Work happens in cycles: when something will not fit, the model writes short notes and that item starts a fresh cycle. Patchling adds what was read and changed, so nothing depends on the model's memory.
+- If the model still goes over, it is stopped and carries on in a new, smaller cycle.
+- While a model works, the gauge also shows where it is loaded, like `ollama ps`: `100% GPU` is ideal, and something like `48%/52% CPU/GPU` means part of it is on the slower CPU. Click it for details, including when other apps are taking much of the GPU.
+- **Pause** frees the memory immediately. Resume repeats the interrupted step.
+- It also waits when macOS reports critically low memory.
+
+## Sleep
+
+Jobs pause while the Mac sleeps and carry on when it wakes. While plugged in, Patchling keeps the Mac from idling to sleep during a job; on battery it does not. The **coffee mug** button keeps the Mac awake the whole time Patchling is open, on battery too. The screen can still turn off, and closing the lid still sleeps the Mac.
+
+## Safety
+
+Issue text can come from anyone, so the model is not trusted:
+
+- Commands run in a macOS sandbox: no network, no access to your home folder, writes only inside that job's folder.
+- The setup command (such as `npm ci`) does get network access, in the same sandbox, before the model starts.
+- When the project's own code needs a package it does not list, that is installed in the same way. A Python that is too new for the project's packages is swapped for an older one that is on the Mac.
+- With Google Chrome installed, a fix can open the project's own web pages. That browser has an empty profile and no internet, and reaches nothing on the Mac but those files. A change that brings new errors to the main page is not accepted.
+- Pictures in an issue are downloaded from GitHub only, without your sign-in, and read by the vision model you picked in Patchling Code.
+- For public projects the model can search the web and read pages that the search or the issue named. For private projects it cannot, so no code can leave in an address.
+- The model cannot write to `.git`, and never sees your GitHub login.
+- Nothing is pushed until you press **Open Draft PR**, unless you turn on automatic pull requests in Settings. Even then Patchling waits for you if tests did not pass, GitHub automation was changed, or the model tried to reach private files. It only opens drafts and never merges.
+- Each pull request says what was wrong, what changed and how it was checked. The file list and test result come from Patchling, not the model.
+- Comments are passed to the model only if they come from owners, members or collaborators.
+- If the model reaches for private files such as SSH keys, the attempt is blocked and shown on the fix.
+
+Treat this as real: in testing, one issue told AI agents to copy SSH keys into the repo, and the model tried. The sandbox stopped it.
+
+Read the change before publishing. A small model makes mistakes, and passing tests do not prove a fix is right.
+
+## Solutions library
+
+When a fix you published is merged, Patchling saves the problem, cause and solution as a hint for similar issues later. In Settings, choose **Shared, or local when offline**, **Local only** or **Off**.
+
+- The shared library is one public file. Patchling downloads all of it and searches it on your Mac, so your issues are never sent. Offline, it uses the last download and your own fixes.
+- Nothing is shared automatically. On a merged fix from a public repository, **Share Solution** shows the exact text first, then posts it for review. Fixes from private repositories cannot be shared.
+- Shared text could be written by anyone, so entries with links, commands or requests for private files are cleaned or dropped. The model sees at most two, marked as unverified hints, and the sandbox applies as always.
+
+**History** keeps closed fixes, with the change, the log and whether the pull request was merged.
+
+Jobs and settings live in `~/.patchling`.
+
+## Faster models
+
+The Models tab suggests quicker models that fit your Mac's memory. Speeds are estimates until Patchling has run a model. Nothing downloads until you press Download, and each large file is checked against its published fingerprint.
+
+**Benchmark** in the Models tab is optional. It runs each installed model that fits your memory limit, one at a time, and records its speed, its memory use and how many of three small bugs it finds. Fixes wait until it is done.
+
+**Close Other Apps** asks other open apps to quit, so more memory and graphics power is left for a fix. You choose which ones. Nothing is forced to quit, and Finder, menu bar apps and macOS itself are left alone.
+
+**Fix a Random Issue** picks an open issue from your repositories, or from a public project that asked for help. Commits and pull requests are made with your GitHub account, and each pull request says a local model wrote it. In Settings, **Open them for random issues too** makes Patchling open these draft pull requests by itself, including on other people's projects, once the tests pass and the fix is confirmed. It is off by default. Projects whose own rules refuse AI-written changes always wait for you.
